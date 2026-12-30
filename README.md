@@ -194,6 +194,7 @@ evals/                   Eval suites, datasets, runners, reports, and CLI
 tests/                   Unit, contract, integration, and chaos tests
 deploy/                  Kubernetes and observability manifests
 docs/                    Compliance and operational runbooks
+examples/               Runnable simple chat, RAG, agent, and multi-agent starters
 ```
 
 ## Documentation
@@ -201,6 +202,8 @@ docs/                    Compliance and operational runbooks
 - `docs/compliance.md` - implemented compliance controls and known gaps
 - `docs/memory.md` - memory architecture and APIs
 - `docs/runbooks.md` - deployment, rollback, and incident procedures
+- `docs/guidance/` - repository map, feature traces, and guide for adapting this template
+- `examples/` - runnable starters for simple GenAI, RAG, single-agent, and multi-agent projects
 
 ## License
 
