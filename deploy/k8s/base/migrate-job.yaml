@@ -1,0 +1,48 @@
+# Schema migrations (Alembic) run as a Job BEFORE the Deployments roll. The deploy workflow:
+#   kubectl delete job genai-migrate --ignore-not-found
+#   kubectl apply -k <overlay> -l 'app.kubernetes.io/component in (bootstrap,migration)'
+#   kubectl wait --for=condition=complete job/genai-migrate --timeout=600s
+#   kubectl apply -k <overlay>
+# Migrations must stay backward compatible with the previous release (expand -> migrate -> contract),
+# because old pods keep serving while the new schema is applied.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: genai-migrate
+  labels: {app.kubernetes.io/name: genai-migrate, app.kubernetes.io/component: migration}
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: genai-migrate, app.kubernetes.io/component: migration}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: genai-platform
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: migrate
+          image: genai-platform-worker
+          args: ["genai-platform", "migrate", "upgrade"]
+          env:
+            - {name: WORKER_METRICS_PORT, value: "0"}
+          envFrom:
+            - configMapRef: {name: genai-env}
+            - secretRef: {name: genai-platform-secrets}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}

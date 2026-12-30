@@ -1,0 +1,6 @@
+tenant_id: default
+tier: standard
+rpm: 120
+tpm: 120000
+max_concurrency: 8
+budget_usd: 100.0

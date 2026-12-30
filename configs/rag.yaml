@@ -1,0 +1,37 @@
+rag:
+  retrieval:
+    mode: hybrid          # dense | lexical | hybrid
+    top_k: 6              # chunks packed into the prompt
+    candidate_k: 20       # per-retriever candidates before fusion / rerank
+    dense_weight: 0.5
+    lexical_weight: 0.5
+    rrf_k: 60
+  chunking:
+    # fixed | token | recursive | sentence | structure (heading-aware) | semantic | parent_child | page
+    strategy: recursive
+    size: 800
+    overlap: 100
+    max_tokens: 256           # token strategy
+    overlap_tokens: 32
+    semantic_percentile: 90   # semantic: split where adjacent-sentence distance is in the top 10%
+    parent_strategy: structure
+    parent_size: 1500         # parent_child: small chunks retrieved, parent text sent to the model
+    include_headings: true
+  reranker:
+    enabled: true
+    top_n: 6
+    timeout_seconds: 2.0  # on timeout: fall back to fused order
+  acl:
+    mode: strict          # strict (empty ACL = deny) | tenant (empty ACL = tenant-wide)
+  citations:
+    required: true
+    min_citations: 1
+  retrieval_share: 0.6
+  max_output_tokens: 512
+  system_prompt_name: rag.answer
+  cache_enabled: true          # keyed by visible chunk ids + index profile + prompt version
+  cache_ttl_seconds: 3600
+  semantic_cache_enabled: false
+  semantic_threshold: 0.95
+  expand_parents: false        # true with chunking.strategy=parent_child
+  drop_injected_context: true  # chunks blocked by the CONTEXT guard are removed, not just flagged

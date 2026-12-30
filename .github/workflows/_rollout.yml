@@ -1,0 +1,74 @@
+# Reusable rollout: pin images -> run migrations Job -> apply -> wait -> smoke -> auto-undo on failure.
+name: _rollout
+
+on:
+  workflow_call:
+    inputs:
+      environment: {type: string, required: true}
+      overlay: {type: string, required: true}
+      namespace: {type: string, required: true}
+      api_image: {type: string, required: true}
+      worker_image: {type: string, required: true}
+
+permissions:
+  contents: read
+
+jobs:
+  rollout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}   # production: required reviewers gate this job
+    env:
+      NS: ${{ inputs.namespace }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+      - name: Configure cluster access
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBECONFIG_B64 }}" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+      - name: Pin image digests
+        working-directory: ${{ inputs.overlay }}
+        env:
+          API_IMAGE: ${{ inputs.api_image }}
+          WORKER_IMAGE: ${{ inputs.worker_image }}
+        run: |
+          python3 - <<'PY'
+          import os, yaml
+          k = yaml.safe_load(open("kustomization.yaml"))
+          refs = {"genai-platform-api": os.environ["API_IMAGE"], "genai-platform-worker": os.environ["WORKER_IMAGE"]}
+          k["images"] = [{"name": n, "newName": r.split("@")[0], "digest": r.split("@")[1]} for n, r in refs.items()]
+          yaml.safe_dump(k, open("kustomization.yaml", "w"), sort_keys=False)
+          PY
+          kubectl kustomize . | grep 'image:' | sort -u
+      - name: Run database migrations
+        run: |
+          kubectl -n "$NS" delete job genai-migrate --ignore-not-found --wait=true
+          # bootstrap = namespace, service account, env ConfigMap (what the Job needs on a first deploy)
+          kubectl apply -k ${{ inputs.overlay }} -l 'app.kubernetes.io/component in (bootstrap,migration)'
+          if ! kubectl -n "$NS" wait --for=condition=complete job/genai-migrate --timeout=600s; then
+            kubectl -n "$NS" logs job/genai-migrate --tail=200 || true
+            exit 1
+          fi
+      - name: Apply manifests
+        run: kubectl apply -k ${{ inputs.overlay }}
+      - name: Wait for rollout
+        id: wait
+        run: |
+          for d in $(kubectl -n "$NS" get deploy -l app.kubernetes.io/part-of=genai-platform -o name); do
+            kubectl -n "$NS" rollout status "$d" --timeout=600s
+          done
+      - name: In-cluster smoke test
+        id: smoke
+        # exec into a new API pod (a separate curl pod would be blocked by the default-deny NetworkPolicy)
+        run: |
+          kubectl -n "$NS" exec deploy/genai-api -c api -- python -c \
+            "import urllib.request as u; r = u.urlopen('http://127.0.0.1:8000/readyz', timeout=5); print(r.status, r.read().decode())"
+      - name: Roll back Deployments on failure
+        if: failure() && (steps.wait.outcome == 'failure' || steps.smoke.outcome == 'failure')
+        run: |
+          for d in $(kubectl -n "$NS" get deploy -l app.kubernetes.io/part-of=genai-platform -o name); do
+            kubectl -n "$NS" rollout undo "$d" || true
+          done
+          echo "::error::Rollout failed and was undone. Schema migrations are NOT reverted automatically (expand/contract keeps the old release compatible); see docs/runbooks.md#rollback."

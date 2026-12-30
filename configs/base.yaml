@@ -1,0 +1,153 @@
+# Platform-wide defaults. Overlaid by models/rag/evals, tenants/*, then environments/<env>.yaml.
+# Any key can be overridden by env vars: GENAI__<SECTION>__<KEY>=value
+app:
+  name: genai-platform
+  log_level: INFO
+  log_json: true
+  termination_grace_seconds: 25      # match k8s terminationGracePeriodSeconds
+  drain_buffer_seconds: 5            # safety margin before SIGKILL
+  readiness_drain_delay_seconds: 5   # keep serving while the LB notices /readyz=503
+  sse_heartbeat_seconds: 15
+  sse_disconnect_poll_seconds: 1
+
+auth:
+  mode: headers          # headers (dev / behind authenticating gateway) | jwt
+  default_tenant: default
+  allow_header_auth_in_production: false
+  admin_roles: [admin]
+  privacy_officer_roles: [admin, dpo]
+  eval_roles: [admin, ml_engineer]
+  jwt:
+    issuer: ""
+    audience: []
+    jwks_url: null              # https://<idp>/.well-known/jwks.json
+    algorithms: [RS256, ES256]  # asymmetric only in production
+    leeway_seconds: 30
+    tenant_claim: tenant_id     # dotted paths allowed, e.g. "https://example.com/claims.tenant"
+    roles_claim: roles
+    groups_claim: groups
+
+http:
+  cors_origins: []              # exact origins; never "*" with credentials
+  trusted_hosts: ["*"]
+  max_body_bytes: 1000000
+  max_upload_bytes: 50000000
+  expose_docs: true             # /docs and /openapi.json (disabled in prod)
+  security_headers: true
+  metrics_endpoint: true        # /metrics when adapters.metrics=prometheus
+
+chat:
+  system_prompt_name: chat.system
+  allow_client_system_messages: false   # clients cannot override the system prompt
+
+feedback:
+  enabled: true
+  record_responses: true        # keep response metadata (no text) so feedback links to prompt/model
+  reviewer_roles: [admin, reviewer]
+
+compliance:
+  retention_days:               # null = keep until deleted; audit ~7y
+    documents: null
+    feedback: 365
+    responses: 90
+    approvals: 365
+    audit: 2555
+    episodic: 180
+  tenant_retention_days: {}     # {acme: {feedback: 30}}
+  retention_interval_seconds: 3600
+
+# Adapter selection: names map to bootstrap/registry.py
+adapters:
+  embeddings: hashing    # hashing | openai | cohere | local_bge
+  reranker: overlap      # noop | overlap | cohere | cross_encoder
+  vector: memory         # memory | pgvector | qdrant
+  lexical: memory        # memory | postgres
+  stm: memory            # memory | redis
+  episodic: memory       # memory | postgres
+  graph: memory          # memory | neo4j
+  exact_cache: memory    # memory | redis
+  semantic_cache: memory # memory | redis
+  rate_limiter: memory   # memory | redis
+  lease: memory          # memory | redis
+  queue: memory          # memory | redis | sqs
+  dlq: memory            # memory | redis
+  outbox: memory         # memory | postgres
+  ledger: memory         # memory | postgres
+  reconciliation: memory # memory | postgres
+  tracer: [noop]         # any of: noop | memory | otel | langfuse | langsmith (list = fan-out)
+  metrics: noop          # noop | memory | otel | prometheus
+  audit: memory_store    # noop | memory | memory_store | postgres (hash-chained, queryable)
+  documents: memory      # memory | postgres  (document registry + index generations)
+  prompts: memory        # memory | postgres  (prompt versions + labels)
+  feedback: memory       # memory | postgres
+  approvals: memory      # memory | postgres
+  eval_store: sqlite     # memory | sqlite (offline) | postgres (shared history)
+  long_term_memory: memory  # memory | postgres (pgvector)
+
+redis:
+  url: redis://localhost:6379/0
+postgres:
+  dsn: postgresql://genai:local-only@localhost:5432/genai
+  embedding_dimensions: 256
+  schema_management: auto  # auto (dev: apply on startup) | alembic (prod: `genai-platform migrate`)
+
+ingest:
+  embed_batch_size: 64
+  parsers: [pdf, html, markdown, plain]   # add "docling" first for layout-aware PDF/DOCX/PPTX (extra: docling)
+  docling: {do_ocr: true, do_table_structure: true}
+  injection_action: quarantine  # allow | flag | quarantine (document stored but not searchable)
+  pii_action: flag              # allow | flag | redact | block
+  document_ttl_days: null
+
+timeouts:
+  connect_seconds: 3
+  ttft_seconds: 15
+  read_seconds: 30
+  total_seconds: 90
+
+leases:
+  ttl_seconds: 30
+  heartbeat_seconds: 10          # <= ttl/2 (validated)
+  reservation_ttl_seconds: 120   # TPM reservation lifetime before the reaper refunds it
+  visibility_timeout_seconds: 60
+
+agent:
+  max_steps: 12
+  max_tool_calls: 20
+  wall_clock_deadline_ms: 120000
+  max_cost_usd: 2.0
+  repeated_call_limit: 3
+  ping_pong_cycles: 3
+  stall_window: 3
+  stall_min_token_delta: 5
+  tool_timeout_seconds: 20
+  max_output_tokens: 512
+
+resilience:
+  retry:
+    max_attempts: 3
+    base_delay_seconds: 0.1
+    max_delay_seconds: 5
+    strategy: full               # full | decorrelated
+    max_retry_after_seconds: 30
+  circuit_breaker:
+    failure_threshold: 5
+    recovery_seconds: 30
+    half_open_max_calls: 1
+  bulkhead:
+    max_concurrent: 32
+    max_wait_seconds: 2
+
+cache:
+  exact_ttl_seconds: 3600
+  semantic_ttl_seconds: 3600
+  semantic_threshold: 0.95
+  cacheable_temperature_max: 0.0   # only deterministic (t=0) responses are cached
+
+redaction:
+  fields: [api_key, authorization, password, secret, token, cookie]
+  patterns: []
+
+telemetry:
+  service_name: genai-platform
+  otlp_endpoint: null

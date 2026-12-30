@@ -1,0 +1,30 @@
+# Tool governance. Tools are registered in code (application/tools/builtin.py or your own via
+# build_container(extra_tools=...)); here you decide who may use them and when a human must approve.
+# Any ToolPolicy field can be set: enabled, risk (low|medium|high|critical), allowed_roles,
+# allowed_groups, allowed_tenants, requires_approval, approval_min_risk, approver_roles,
+# four_eyes, approval_ttl_seconds, max_calls_per_run, timeout_seconds, pii_in_args (allow|redact|block).
+tools:
+  deny_unknown: true           # a tool name the model invents is never executed
+  builtin: [search_knowledge, calculator, notify_team]
+  policies:
+    calculator: {}
+    search_knowledge:
+      max_calls_per_run: 8
+    notify_team:
+      enabled: false           # side-effecting example: enable per environment
+      requires_approval: true
+      approver_roles: [approver, admin]
+      four_eyes: true
+      allowed_roles: [operator, admin]
+
+# Agents = versioned prompt + permitted tools + handoffs. Callers only receive the tools their
+# roles/groups permit (least privilege).
+agents:
+  researcher:
+    prompt: agent.researcher
+    tools: [search_knowledge, calculator, memory_search, memory_save, profile_get]
+    handoffs: [operator]
+  operator:
+    prompt: agent.operator
+    tools: [notify_team, calculator]
+    handoffs: [researcher]

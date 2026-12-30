@@ -1,0 +1,59 @@
+# Default-deny, then allow only what the platform needs.
+# Adjust the namespace selectors to your ingress controller / monitoring stack.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: genai-default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: genai-api-ingress
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: api}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+      ports: [{port: 8000, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: genai-metrics-scrape
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/part-of: genai-platform}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports:
+        - {port: 8000, protocol: TCP}
+        - {port: 9100, protocol: TCP}
+---
+# Egress: DNS, Postgres, Redis (in-cluster or managed), and HTTPS for LLM providers / JWKS / OTLP.
+# Tighten 443 to your providers' CIDRs or route through an egress proxy if your policy requires it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: genai-egress
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/part-of: genai-platform}
+  policyTypes: [Egress]
+  egress:
+    - ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - ports:
+        - {port: 5432, protocol: TCP}
+        - {port: 6379, protocol: TCP}
+        - {port: 443, protocol: TCP}
+        - {port: 4318, protocol: TCP}

@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+.env
+.env.*
+# Local eval history (SQLite) and generated reports; CI/prod use adapters.eval_store=postgres.
+evals/store/
+evals/reports/
+# Config rollbacks written by `python -m evals.cli config rollback` (commit deliberately if wanted).
+configs/overrides/
+dist/
+build/

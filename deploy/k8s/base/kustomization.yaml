@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: genai-platform
+    includeSelectors: false
+    includeTemplates: true
+resources:
+  - serviceaccount.yaml
+  - api.yaml
+  - workers.yaml
+  - migrate-job.yaml
+  - networkpolicy.yaml
+  - ../../observability
+configMapGenerator:
+  - name: genai-env
+    options:
+      labels: {app.kubernetes.io/component: bootstrap}
+    literals:
+      - GENAI_ENV=prod
+      - GENAI__APP__LOG_JSON=true
+# Images are mapped only in the overlays (the deploy workflow pins them to digests there).

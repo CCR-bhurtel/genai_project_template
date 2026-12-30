@@ -1,0 +1,43 @@
+app:
+  log_level: WARNING
+  termination_grace_seconds: 60
+  drain_buffer_seconds: 10
+auth:
+  mode: jwt              # header identity is never trusted in prod
+  default_tenant: null
+  jwt:
+    issuer: https://idp.example.com/            # set per deployment
+    audience: [genai-platform]
+    jwks_url: https://idp.example.com/.well-known/jwks.json
+http:
+  expose_docs: false
+  trusted_hosts: [api.example.com]
+  cors_origins: [https://app.example.com]
+adapters:
+  vector: pgvector
+  lexical: postgres
+  stm: redis
+  episodic: postgres
+  exact_cache: redis
+  semantic_cache: redis
+  rate_limiter: redis
+  lease: redis
+  queue: redis
+  dlq: redis
+  outbox: postgres
+  ledger: postgres
+  reconciliation: postgres
+  tracer: [otel]
+  metrics: prometheus
+  audit: postgres
+  documents: postgres
+  prompts: postgres
+  feedback: postgres
+  approvals: postgres
+  eval_store: postgres
+  long_term_memory: postgres
+redis:
+  url: redis://redis:6379/0
+postgres:
+  dsn: postgresql://genai@postgres:5432/genai   # password via GENAI__POSTGRES__DSN secret
+  schema_management: alembic

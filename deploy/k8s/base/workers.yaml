@@ -1,0 +1,239 @@
+# Agent runs (checkpointed; resumes after approvals).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: genai-worker-agent
+  labels: {app.kubernetes.io/name: genai-worker-agent, app.kubernetes.io/component: worker}
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: {app.kubernetes.io/name: genai-worker-agent}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: genai-worker-agent, app.kubernetes.io/component: worker}
+    spec:
+      serviceAccountName: genai-platform
+      automountServiceAccountToken: false
+      # Workers drain on SIGTERM (stop claiming, finish/checkpoint in-flight jobs within
+      # app.termination_grace_seconds); leases make any unfinished job reclaimable.
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: worker
+          image: genai-platform-worker
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: metrics, containerPort: 9100}
+          args: ["python", "-m", "workers.agent_worker"]
+          envFrom:
+            - configMapRef: {name: genai-env}
+            - secretRef: {name: genai-platform-secrets}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+---
+# Parsing/chunking/embedding + reindex + deletes. Raise memory if docling is enabled.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: genai-worker-ingest
+  labels: {app.kubernetes.io/name: genai-worker-ingest, app.kubernetes.io/component: worker}
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: {app.kubernetes.io/name: genai-worker-ingest}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: genai-worker-ingest, app.kubernetes.io/component: worker}
+    spec:
+      serviceAccountName: genai-platform
+      automountServiceAccountToken: false
+      # Workers drain on SIGTERM (stop claiming, finish/checkpoint in-flight jobs within
+      # app.termination_grace_seconds); leases make any unfinished job reclaimable.
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: worker
+          image: genai-platform-worker
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: metrics, containerPort: 9100}
+          args: ["python", "-m", "workers.ingest_worker"]
+          envFrom:
+            - configMapRef: {name: genai-env}
+            - secretRef: {name: genai-platform-secrets}
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+---
+# Leader-elected governance pass (retention, memory forgetting, approval expiry). 2 replicas = hot standby.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: genai-worker-retention
+  labels: {app.kubernetes.io/name: genai-worker-retention, app.kubernetes.io/component: worker}
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: {app.kubernetes.io/name: genai-worker-retention}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: genai-worker-retention, app.kubernetes.io/component: worker}
+    spec:
+      serviceAccountName: genai-platform
+      automountServiceAccountToken: false
+      # Workers drain on SIGTERM (stop claiming, finish/checkpoint in-flight jobs within
+      # app.termination_grace_seconds); leases make any unfinished job reclaimable.
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: worker
+          image: genai-platform-worker
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: metrics, containerPort: 9100}
+          args: ["python", "-m", "workers.retention_worker"]
+          envFrom:
+            - configMapRef: {name: genai-env}
+            - secretRef: {name: genai-platform-secrets}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+---
+# Expires stale budget reservations (refunds tokens).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: genai-worker-reaper
+  labels: {app.kubernetes.io/name: genai-worker-reaper, app.kubernetes.io/component: worker}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: {app.kubernetes.io/name: genai-worker-reaper}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: genai-worker-reaper, app.kubernetes.io/component: worker}
+    spec:
+      serviceAccountName: genai-platform
+      automountServiceAccountToken: false
+      # Workers drain on SIGTERM (stop claiming, finish/checkpoint in-flight jobs within
+      # app.termination_grace_seconds); leases make any unfinished job reclaimable.
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: worker
+          image: genai-platform-worker
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: metrics, containerPort: 9100}
+          args: ["python", "-m", "workers.reaper_worker"]
+          envFrom:
+            - configMapRef: {name: genai-env}
+            - secretRef: {name: genai-platform-secrets}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+---
+# Outbox relay / usage reconciliation.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: genai-worker-reconcile
+  labels: {app.kubernetes.io/name: genai-worker-reconcile, app.kubernetes.io/component: worker}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: {app.kubernetes.io/name: genai-worker-reconcile}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: genai-worker-reconcile, app.kubernetes.io/component: worker}
+    spec:
+      serviceAccountName: genai-platform
+      automountServiceAccountToken: false
+      # Workers drain on SIGTERM (stop claiming, finish/checkpoint in-flight jobs within
+      # app.termination_grace_seconds); leases make any unfinished job reclaimable.
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: worker
+          image: genai-platform-worker
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: metrics, containerPort: 9100}
+          args: ["python", "-m", "workers.reconciliation_worker"]
+          envFrom:
+            - configMapRef: {name: genai-env}
+            - secretRef: {name: genai-platform-secrets}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}

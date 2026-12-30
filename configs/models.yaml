@@ -1,0 +1,39 @@
+# Model tiers, pricing, fallbacks. Swap providers here: fake | openai | anthropic | gemini | vllm | bedrock
+models:
+  routing:
+    default_tier: standard
+    canary_tier: null
+    canary_percent: 0
+    allowed_tiers: [standard, premium]
+  tiers:
+    standard:
+      provider: fake
+      name: deterministic-chat
+      version: v1
+      max_context_tokens: 32000
+      max_output_tokens: 1024
+      price_per_1k_input_usd: 0.00015
+      price_per_1k_output_usd: 0.0006
+    premium:
+      provider: fake
+      name: deterministic-chat-premium
+      version: v1
+      max_context_tokens: 128000
+      max_output_tokens: 4096
+      price_per_1k_input_usd: 0.003
+      price_per_1k_output_usd: 0.015
+    # Example live tiers (uncomment + set adapters & API keys):
+    # openai_mini:
+    #   provider: openai
+    #   name: gpt-4o-mini
+    #   version: "2024-07-18"
+    #   api_key_env: OPENAI_API_KEY
+    #   price_per_1k_input_usd: 0.00015
+    #   price_per_1k_output_usd: 0.0006
+    # claude:
+    #   provider: anthropic
+    #   name: claude-sonnet-5-5
+    #   version: "5.5"
+    #   api_key_env: ANTHROPIC_API_KEY
+  fallbacks:
+    premium: [standard]

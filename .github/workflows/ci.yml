@@ -1,0 +1,124 @@
+# CI: lint/type, tests (incl. live Postgres+pgvector and Redis), migrations, eval gate, image build + scan.
+# Assumes this directory (genai-platform/) is the repository root.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}   # distinct when called from deploy.yml
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  UV_VERSION: "0.5.11"
+
+jobs:
+  lint-type:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: {version: "${{ env.UV_VERSION }}", enable-cache: true}
+      - run: uv venv --python ${{ env.PYTHON_VERSION }} .venv && uv pip install --python .venv/bin/python -e ".[dev]"
+      - run: .venv/bin/ruff check .
+      - run: .venv/bin/ruff format --check .
+      - run: .venv/bin/python -m mypy
+      - name: Validate every environment's config
+        run: for env in local staging prod; do .venv/bin/genai-platform --env $env validate-config; done
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env: {POSTGRES_DB: genai, POSTGRES_USER: genai, POSTGRES_PASSWORD: ci-only}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U genai -d genai" --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      PG_DSN: postgresql://genai:ci-only@localhost:5432/genai
+      REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: {version: "${{ env.UV_VERSION }}", enable-cache: true}
+      - run: uv venv --python ${{ env.PYTHON_VERSION }} .venv && uv pip install --python .venv/bin/python -e ".[dev]"
+      - name: Unit, contract, chaos
+        run: .venv/bin/python -m pytest tests/unit tests/contract tests/chaos -q
+      - name: Integration (live Postgres/pgvector + Redis, Alembic up/down roundtrip)
+        run: .venv/bin/python -m pytest tests/integration -q
+
+  eval-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: {version: "${{ env.UV_VERSION }}", enable-cache: true}
+      - run: uv venv --python ${{ env.PYTHON_VERSION }} .venv && uv pip install --python .venv/bin/python -e ".[dev]"
+      # Eval history (SQLite) is carried between runs so `--baseline` compares against the last
+      # passing run on main. PRs restore main's store read-only; only main pushes save it.
+      - name: Restore eval history
+        uses: actions/cache/restore@v4
+        with:
+          path: evals/store
+          key: evals-store-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            evals-store-${{ github.ref_name }}-
+            evals-store-main-
+      - name: Eval gate (thresholds + regression vs. baseline)
+        run: .venv/bin/python -m evals.runners.ci_gate --label ci --baseline
+      - name: Save eval history
+        if: github.ref == 'refs/heads/main' && success()
+        uses: actions/cache/save@v4
+        with:
+          path: evals/store
+          key: evals-store-main-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: eval-report, path: evals/reports/, retention-days: 30}
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [lint-type]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build api and worker targets
+        run: |
+          for t in api worker; do
+            docker buildx build --target $t --build-arg GIT_SHA=${{ github.sha }} \
+              --cache-from type=gha,scope=$t --cache-to type=gha,mode=max,scope=$t \
+              --load -t genai-platform-$t:ci .
+          done
+      - name: Smoke test the api image (read-only root, non-root user)
+        run: |
+          docker run -d --name smoke --read-only --tmpfs /tmp -e GENAI_ENV=local \
+            -e GENAI__EVALS__STORE_PATH=/tmp/evals.db -p 8000:8000 genai-platform-api:ci
+          for i in $(seq 1 30); do curl -fsS localhost:8000/readyz && break; sleep 1; done
+          curl -fsS localhost:8000/readyz
+          test "$(docker exec smoke id -u)" = "10001"
+      - name: Scan images (fail on fixable HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: genai-platform-api:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Validate Kubernetes manifests render
+        run: for o in staging prod; do kubectl kustomize deploy/k8s/overlays/$o > /dev/null; done

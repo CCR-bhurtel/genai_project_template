@@ -1,0 +1,15 @@
+# One PodMonitor covers the API (/metrics on :8000) and the workers (:9100, see workers/_runtime.py).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: genai-platform
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/part-of: genai-platform}
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+    - port: metrics
+      path: /metrics
+      interval: 30s

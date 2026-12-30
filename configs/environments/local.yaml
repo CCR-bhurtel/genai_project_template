@@ -1,0 +1,5 @@
+# Single-process, zero-dependency dev: every adapter is in-memory / deterministic.
+app:
+  log_json: false
+adapters:
+  tracer: [noop]

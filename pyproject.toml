@@ -1,0 +1,110 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "genai-platform"
+version = "0.1.0"
+description = "Hexagonal (ports & adapters) FastAPI GenAI platform with production failure-mode guards"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "pydantic>=2.8",
+  "pydantic-settings[yaml]>=2.4",
+  "PyYAML>=6.0",
+  "structlog>=24.4",
+  "httpx>=0.27",
+  "pyjwt[crypto]>=2.9",          # OIDC/JWT verification (auth.mode=jwt)
+  "prometheus-client>=0.20",     # /metrics (adapters.metrics=prometheus)
+  "python-multipart>=0.0.9",     # document uploads
+  "pytest>=9.2.0",
+]
+
+[project.optional-dependencies]
+redis = ["redis>=5.0"]
+postgres = ["asyncpg>=0.29", "alembic>=1.13", "sqlalchemy>=2.0", "psycopg[binary]>=3.2"]
+pdf = ["pypdf>=5.0"]
+docling = ["docling>=2.10"]            # layout-aware PDF/DOCX/PPTX/HTML parsing (large: torch)
+presidio = ["presidio-analyzer>=2.2"]  # ML PII detection (guardrails.detectors.external)
+openai = []                       # uses httpx directly
+anthropic = ["anthropic>=0.40"]
+gemini = ["google-genai>=1.0"]
+bedrock = ["aioboto3>=13"]
+cohere = ["cohere>=5.11"]
+local-models = ["sentence-transformers>=3.0"]
+qdrant = ["qdrant-client>=1.12"]
+neo4j = ["neo4j>=5.20"]
+otel = ["opentelemetry-sdk>=1.27", "opentelemetry-exporter-otlp-proto-http>=1.27"]
+langfuse = ["langfuse>=3.0"]
+langsmith = ["langsmith>=0.2"]
+evals = ["deepeval>=2.0"]
+dev = [
+  "redis>=5.0",
+  "fakeredis[lua]>=2.26",
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "mypy>=1.11",
+  "ruff>=0.6",
+  "types-PyYAML",
+  "pip-audit>=2.7",
+  "alembic>=1.13",
+  "sqlalchemy>=2.0",
+  "psycopg[binary]>=3.2",
+  "asyncpg>=0.29",
+  "pypdf>=5.0",
+]
+
+[project.scripts]
+genai-platform = "genai_platform.adapters.inbound.cli.main:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/genai_platform"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = [
+  "integration: needs real Redis/Postgres (REDIS_URL / PG_DSN); skipped otherwise",
+  "chaos: failure-injection scenarios",
+]
+filterwarnings = [
+  "error::pytest.PytestUnraisableExceptionWarning",
+  "ignore::DeprecationWarning:fastapi.testclient",
+  "ignore:Using `httpx` with `starlette.testclient`",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "."]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "RUF", "SIM"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+# Long SQL literals read better unwrapped; the CLI does blocking file IO on purpose.
+"src/genai_platform/adapters/outbound/postgres/*.py" = ["E501"]
+"evals/cli.py" = ["E501", "ASYNC240"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["genai_platform", "workers", "evals"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["genai_platform"]
+exclude = ["src/genai_platform/adapters/outbound/postgres/migrations/versions/"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = [
+  "anthropic.*", "google.*", "aioboto3.*", "cohere.*", "sentence_transformers.*", "qdrant_client.*",
+  "neo4j.*", "opentelemetry.*", "langfuse.*", "langsmith.*", "asyncpg.*", "deepeval.*", "fakeredis.*",
+  "prometheus_client.*", "docling.*", "presidio_analyzer.*", "pypdf.*", "alembic.*", "sqlalchemy.*", "psycopg.*",
+]
+ignore_missing_imports = true

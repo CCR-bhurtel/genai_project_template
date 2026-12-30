@@ -1,0 +1,34 @@
+# Memory subsystem (application/memory). Every part is optional and independently usable.
+#   short-term  : per-session conversation window (adapters.stm: memory | redis)
+#   long-term   : semantic / episodic / procedural / profile / summary items (adapters.long_term_memory)
+#   associative : entity/memory link graph (adapters.graph: memory | neo4j)
+memory:
+  enabled: true
+  chat_integration: false        # true: /v1/chat injects memory context and learns from turns (needs session_id)
+  # Forgetting -------------------------------------------------------------------------------
+  half_life_days: {semantic: 180, episodic: 30, procedural: 365, profile: 365, summary: 14}
+  ttl_days: {episodic: 365, summary: 90}       # hard expiry; others keep until decayed/deleted
+  forget_threshold: 0.05         # retention strength below which unpinned memories are dropped
+  max_items_per_namespace: 2000  # per user/agent; weakest evicted first
+  forget_interval_seconds: 3600  # retention worker cadence
+  # Write safety -----------------------------------------------------------------------------
+  pii_policy: redact             # inferred memories: allow | redact | block (secrets/injection always refused)
+  dedupe_threshold: 0.92         # cosine: near-duplicates reinforce instead of piling up
+  profile_keys: null             # e.g. [name, preferred_name, role, location, timezone, language]
+  admin_roles: [admin, memory_admin]
+  shared_namespaces: [tenant]    # readable by all users of a tenant; writable by admins
+  # Recall -----------------------------------------------------------------------------------
+  relevance_weight: 0.7          # score = 0.7 * relevance + 0.3 * retention strength
+  min_relevance: 0.15
+  recall_limit: 8
+  associative: true              # spread activation through shared entities/tags
+  # Working memory & summaries ----------------------------------------------------------------
+  window_tokens: 2000
+  summarize_after_messages: 30
+  keep_recent_messages: 10
+  summarizer: extractive         # extractive (offline, free) | llm (metered)
+  # Learning ---------------------------------------------------------------------------------
+  extraction: heuristic          # off | heuristic | llm | both  (only USER messages are mined)
+  max_extracted_per_turn: 5
+  model_tier: null               # cheap tier for summaries/extraction
+  tools: [memory_save, memory_search, memory_forget, profile_get, profile_update]

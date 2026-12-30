@@ -1,0 +1,45 @@
+# AI security: what is checked at each stage and what happens on a finding.
+# Actions: allow | flag (log + metric) | redact (replace span) | block.
+# Resolution per finding: exact category (pii:email) -> family (pii) -> "*" -> default
+# (pii/secret families redact; severity >= block_min_severity blocks; else flag).
+# Any stage missing here uses the code defaults in bootstrap/ai_security.py.
+guardrails:
+  enabled: true
+  fail_closed: true            # detector error/timeout = HIGH finding (blocks) instead of silently passing
+  detector_timeout_seconds: 2.0
+  max_input_chars: 32000
+  pseudonymize_pii: true       # user PII -> <EMAIL_1> before the model, restored in the answer
+  restore_pii_in_output: true
+  canary: true                 # secret marker in the system prompt; seeing it in output = leakage
+  disclaimer: null
+  detectors:
+    pii_types: null            # null = all built-ins (email, credit_card, us_ssn, iban, phone, ip)
+    pii_custom: {}             # name: regex, e.g. employee_id: "EMP-\\d{6}"
+    injection_threshold: 1.0
+    exfiltration_allowed_domains: []   # links/images to other hosts in answers are flagged/redacted
+    topics_allowed: {}         # keyword scope: {billing: [invoice, refund]} (off-topic -> scope:off_topic)
+    topics_denied: {}          # {medical_advice: [diagnose, prescription]}
+    scope_topics: {}           # semantic scope: {support: "questions about our product and account"}
+    scope_threshold: 0.35
+    blocklist: null            # null = built-in defaults; {category: [terms]} to replace
+    style_banned_phrases: []   # brand voice: phrases the assistant must not use
+    style_max_chars: null
+    external: []               # openai_moderation | presidio (vendor detectors, opt-in)
+  stages:
+    input:
+      detectors: [pii, secrets, prompt_injection, invisible_text, blocklist, topic_scope, embedding_scope]
+      actions: {scope: flag}
+    context:                   # retrieved chunks: indirect prompt injection
+      detectors: [prompt_injection, invisible_text, exfiltration]
+      actions: {injection: block, exfil: redact}
+    tool_args:
+      detectors: [pii, secrets, exfiltration]
+    tool_result:
+      detectors: [prompt_injection, invisible_text, secrets]
+      actions: {injection: block}
+    output:
+      detectors: [secrets, leakage, exfiltration, blocklist, style]
+      actions: {style: flag}
+    ingest:
+      detectors: [prompt_injection, invisible_text, pii, secrets]
+  tenants: {}                  # per-tenant stage overrides, e.g. {acme: {output: {detectors: [...]}}}

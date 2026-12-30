@@ -1,0 +1,144 @@
+# Alert rules. Metric names come from code: name "a.b" -> "genai_a_b" (counters get "_total").
+# Canonical names live in src/genai_platform/obs/metrics.py and the services that emit them.
+# Plain Prometheus (no operator): `yq '.spec' prometheusrule.yaml > genai.rules.yaml`.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: genai-platform
+spec:
+  groups:
+    - name: genai-http
+      rules:
+        - alert: GenAIHighErrorRate
+          expr: |
+            sum(rate(genai_http_requests_total{status="5xx"}[5m]))
+              / clamp_min(sum(rate(genai_http_requests_total[5m])), 1e-9) > 0.02
+          for: 10m
+          labels: {severity: page}
+          annotations:
+            summary: "API 5xx ratio above 2% for 10m"
+            runbook: docs/runbooks.md#high-error-rate
+        - alert: GenAIHighLatencyP95
+          expr: |
+            histogram_quantile(0.95, sum by (le, route) (rate(genai_http_duration_seconds_bucket{route!~"/v1/chat/stream|/v1/agents/.*"}[5m]))) > 10
+          for: 15m
+          labels: {severity: ticket}
+          annotations:
+            summary: "p95 latency above 10s on {{ $labels.route }} (streaming and agent routes excluded)"
+            runbook: docs/runbooks.md#latency
+        - alert: GenAIApiDown
+          expr: absent(up{job=~".*genai.*"} == 1) or sum(up{job=~".*genai.*"}) == 0
+          for: 5m
+          labels: {severity: page}
+          annotations:
+            summary: "No GenAI platform target is being scraped successfully"
+
+    - name: genai-llm
+      rules:
+        - alert: GenAILLMProviderErrors
+          expr: |
+            sum by (provider, model) (rate(genai_llm_requests_total{outcome!~"ok|fallback"}[5m]))
+              / clamp_min(sum by (provider, model) (rate(genai_llm_requests_total[5m])), 1e-9) > 0.10
+          for: 10m
+          labels: {severity: page}
+          annotations:
+            summary: "{{ $labels.provider }}/{{ $labels.model }} failing >10% of calls"
+            runbook: docs/runbooks.md#llm-provider-errors
+        - alert: GenAILLMCircuitOpen
+          expr: sum by (provider, model) (rate(genai_llm_requests_total{outcome="CircuitOpen"}[5m])) > 0
+          for: 5m
+          labels: {severity: ticket}
+          annotations:
+            summary: "Circuit breaker open for {{ $labels.provider }}/{{ $labels.model }}"
+        - alert: GenAILLMFallbackSustained
+          expr: sum(rate(genai_llm_requests_total{outcome="fallback"}[15m])) > 0
+          for: 30m
+          labels: {severity: ticket}
+          annotations:
+            summary: "Requests are being served by fallback tiers for 30m (cost/quality drift)"
+        - alert: GenAITTFTSlow
+          expr: histogram_quantile(0.95, sum by (le, provider) (rate(genai_llm_ttft_seconds_bucket[10m]))) > 8
+          for: 15m
+          labels: {severity: ticket}
+          annotations:
+            summary: "p95 time-to-first-token above 8s for {{ $labels.provider }}"
+        - alert: GenAIUsageSettlementFailures
+          expr: increase(genai_usage_settlement_failed_total[15m]) > 0
+          labels: {severity: ticket}
+          annotations:
+            summary: "Usage settlement failing: billing/quota ledger may drift"
+            runbook: docs/runbooks.md#settlement
+
+    - name: genai-security
+      rules:
+        - alert: GenAIGuardrailBlockSpike
+          expr: sum by (stage) (rate(genai_guardrail_block_total[10m])) > 5 * (sum by (stage) (rate(genai_guardrail_block_total[1d] offset 1d)) + 0.01)
+          for: 10m
+          labels: {severity: ticket}
+          annotations:
+            summary: "Guardrail blocks at stage {{ $labels.stage }} are 5x yesterday's rate (attack or bad deploy?)"
+            runbook: docs/runbooks.md#guardrail-spike
+        - alert: GenAIGuardrailDetectorErrors
+          expr: increase(genai_guardrail_detector_error_total[10m]) > 0
+          labels: {severity: page}
+          annotations:
+            summary: "A guardrail detector is erroring (fail-closed stages are rejecting traffic)"
+        - alert: GenAIPromptInjectionInIngest
+          expr: increase(genai_guardrail_findings_total{stage="ingest", category=~".*injection.*"}[1h]) > 0
+          labels: {severity: ticket}
+          annotations:
+            summary: "Prompt-injection content detected in ingested documents"
+        - alert: GenAIToolDenials
+          expr: increase(genai_tools_denied_total[15m]) > 20
+          labels: {severity: ticket}
+          annotations:
+            summary: "Many tool calls denied by permission policy (misconfigured agent or abuse)"
+
+    - name: genai-operations
+      rules:
+        - alert: GenAIApprovalsBacklog
+          expr: max by (tenant) (genai_approvals_pending) > 20
+          for: 1h
+          labels: {severity: ticket}
+          annotations:
+            summary: "{{ $value }} human approvals pending for tenant {{ $labels.tenant }}"
+            runbook: docs/runbooks.md#approvals-backlog
+        - alert: GenAIStaleIndex
+          expr: max by (tenant) (genai_index_stale_documents) > 0
+          for: 6h
+          labels: {severity: ticket}
+          annotations:
+            summary: "Tenant {{ $labels.tenant }} has documents indexed under an old embedding/chunker profile"
+            runbook: docs/runbooks.md#reindex
+        - alert: GenAIRetentionNotRunning
+          expr: (time() - max(genai_retention_last_run_timestamp)) > 3 * 3600 or absent(genai_retention_last_run_timestamp)
+          for: 30m
+          labels: {severity: page}
+          annotations:
+            summary: "Retention/forgetting pass has not completed in 3h (compliance risk)"
+            runbook: docs/runbooks.md#retention
+        - alert: GenAIDeadLetters
+          expr: increase(genai_jobs_dead_lettered_total[30m]) > 0
+          labels: {severity: ticket}
+          annotations:
+            summary: "Jobs dead-lettered; inspect and `genai-platform replay-dlq`"
+            runbook: docs/runbooks.md#dead-letters
+        - alert: GenAIRetrievalDegraded
+          expr: increase(genai_retrieval_degraded_total[10m]) > 10
+          labels: {severity: ticket}
+          annotations:
+            summary: "Retrieval running degraded (a backend is failing; answers lose recall)"
+        - alert: GenAIMemoryErrors
+          expr: increase(genai_memory_observe_error_total[15m]) + increase(genai_memory_context_error_total[15m]) > 10
+          labels: {severity: ticket}
+          annotations:
+            summary: "Memory subsystem errors (chat continues without memory)"
+        - alert: GenAINegativeFeedbackSpike
+          expr: |
+            sum(rate(genai_feedback_submitted_total{negative="true"}[1h]))
+              / clamp_min(sum(rate(genai_feedback_submitted_total[1h])), 1e-9) > 0.4
+            and sum(increase(genai_feedback_submitted_total[1h])) > 20
+          for: 1h
+          labels: {severity: ticket}
+          annotations:
+            summary: "Over 40% negative feedback in the last hour (quality regression?)"

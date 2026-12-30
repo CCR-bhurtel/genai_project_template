@@ -1,0 +1,24 @@
+# Public entry point. /metrics, /livez and /readyz are NOT routed: they are for in-cluster use only.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: genai-api
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"        # SSE
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-body-size: "51m"        # keep >= http.max_upload_bytes (50 MB)
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [api.example.com]
+      secretName: genai-api-tls
+  rules:
+    - host: api.example.com
+      http:
+        paths:
+          - path: /v1
+            pathType: Prefix
+            backend:
+              service: {name: genai-api, port: {name: http}}

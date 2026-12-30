@@ -1,0 +1,18 @@
+evals:
+  k: 5
+  judge_model: gpt-4o-mini   # DeepEval judge (live key required for deepeval_rag suite)
+  datasets_dir: evals/datasets
+  reports_dir: evals/reports
+  suites: [retrieval_only, agent_guards]   # PR gate; add deepeval_rag on nightly
+  thresholds:
+    recall_at_k: 0.8
+    mrr: 0.7
+    ndcg: 0.7
+    acl_leaks: 0
+    faithfulness: 0.8
+    contextual_precision: 0.7
+    contextual_recall: 0.7
+    answer_relevancy: 0.7
+    agent_guard_pass_rate: 1.0
+    max_cost_usd: 1.0
+    max_p95_latency_ms: 5000

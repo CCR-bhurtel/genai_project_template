@@ -1,0 +1,93 @@
+# Build -> push to GHCR -> migrate -> roll out. Staging deploys automatically from main;
+# production needs a manual approval on the `production` GitHub Environment (Settings ->
+# Environments -> required reviewers) and deploys the exact image digest staging ran.
+#
+# Required secrets (per GitHub Environment): KUBECONFIG_B64 (base64 kubeconfig of a deployer
+# service account scoped to the namespace). Application secrets live in the cluster
+# (`genai-platform-secrets`), never in this workflow.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target"
+        type: choice
+        options: [staging, production]
+        default: staging
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.event.inputs.environment || 'staging' }}
+  cancel-in-progress: false   # never interrupt a rollout or migration halfway
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/genai-platform
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: [ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write       # keyless signing
+      attestations: write
+    outputs:
+      api: ${{ steps.digests.outputs.api }}
+      worker: ${{ steps.digests.outputs.worker }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@v3
+      - name: Build, push, sign
+        id: digests
+        run: |
+          for t in api worker; do
+            ref=${IMAGE_PREFIX}-$t:${GITHUB_SHA}
+            docker buildx build --target $t --build-arg GIT_SHA=${GITHUB_SHA} \
+              --cache-from type=gha,scope=$t --cache-to type=gha,mode=max,scope=$t \
+              --provenance=mode=max --sbom=true --push -t $ref \
+              --metadata-file /tmp/meta-$t.json .
+            digest=$(jq -r '."containerimage.digest"' /tmp/meta-$t.json)
+            cosign sign --yes ${IMAGE_PREFIX}-$t@${digest}
+            echo "$t=${IMAGE_PREFIX}-$t@${digest}" >> "$GITHUB_OUTPUT"
+          done
+
+  staging:
+    needs: [build]
+    if: github.event_name == 'push' || github.event.inputs.environment == 'staging'
+    uses: ./.github/workflows/_rollout.yml
+    with:
+      environment: staging
+      overlay: deploy/k8s/overlays/staging
+      namespace: genai-staging
+      api_image: ${{ needs.build.outputs.api }}
+      worker_image: ${{ needs.build.outputs.worker }}
+    secrets: inherit
+
+  production:
+    needs: [build, staging]
+    if: always() && needs.build.result == 'success' && (needs.staging.result == 'success' || needs.staging.result == 'skipped')
+    uses: ./.github/workflows/_rollout.yml
+    with:
+      environment: production
+      overlay: deploy/k8s/overlays/prod
+      namespace: genai-prod
+      api_image: ${{ needs.build.outputs.api }}
+      worker_image: ${{ needs.build.outputs.worker }}
+    secrets: inherit

@@ -1,0 +1,30 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: genai-prod
+resources:
+  - namespace.yaml
+  - ingress.yaml
+  - ../../base
+configMapGenerator:
+  - name: genai-env
+    behavior: merge
+    literals:
+      - GENAI_ENV=prod
+images:
+  - name: genai-platform-api
+    newName: ghcr.io/your-org/genai-platform-api
+    newTag: latest
+  - name: genai-platform-worker
+    newName: ghcr.io/your-org/genai-platform-worker
+    newTag: latest
+patches:
+  - target: {kind: HorizontalPodAutoscaler, name: genai-api}
+    patch: |
+      - {op: replace, path: /spec/minReplicas, value: 3}
+      - {op: replace, path: /spec/maxReplicas, value: 20}
+  - target: {kind: Deployment, name: genai-api}
+    patch: |
+      - {op: replace, path: /spec/replicas, value: 3}
+  - target: {kind: PodDisruptionBudget, name: genai-api}
+    patch: |
+      - {op: replace, path: /spec/minAvailable, value: 2}

@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: genai-staging
+  labels:
+    app.kubernetes.io/component: bootstrap
+    # Pod Security Admission: the manifests already satisfy "restricted".
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
