@@ -1,5 +1,11 @@
 # Simple GenAI application
 
+## Streamlit
+
+Follow the [workspace instructions](../README.md) and select **Chat**. Send a question, follow up and submit feedback. The streaming page keeps the last ten exchanges in the request context. See [ui.py](ui.py).
+
+## CLI companion
+
 A small command-line chat client that sends a user prompt to the platform's `POST /v1/chat` endpoint. It lets you start with model-backed chat before deciding whether you need retrieval, tools, or persistent memory.
 
 ## Run it

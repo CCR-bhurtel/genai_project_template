@@ -1,5 +1,11 @@
 # RAG application
 
+## Streamlit
+
+Follow the [workspace instructions](../README.md) and select **Knowledge base**. Upload a document, inspect indexing status and ask for evidence. The page uses owner-scoped uploads. The CLI below uses a tenant ACL by default. See [ui.py](ui.py).
+
+## CLI companion
+
 This runnable CLI indexes a sample Markdown support guide through the platform and asks a question through the grounded RAG endpoint. It prints the answer and citation metadata.
 
 ## Run it

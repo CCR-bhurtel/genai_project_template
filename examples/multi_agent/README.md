@@ -1,5 +1,11 @@
 # Multi-agent application
 
+## Streamlit
+
+Follow the [workspace instructions](../README.md) and select **Research team**. Index the guide and run an investigator → editor handoff on the normal API. The investigator searches with your ACL. The editor cannot call tools. The separate CLI demo below exercises a scripted handoff. See [ui.py](ui.py).
+
+## CLI companion
+
 This example reuses the platform's configured `researcher` and `operator` agents. To make the handoff observable without a vendor API key, it provides a local-only API factory that injects a scripted LLM. The script asks the researcher to hand off to the operator; the operator returns a fixed demo completion.
 
 This demonstrates **sequential handoff**, not parallel agents or independent concurrent planning. The platform's supervisor runs one active agent at a time.

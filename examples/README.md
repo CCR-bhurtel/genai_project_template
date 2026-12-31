@@ -1,53 +1,53 @@
-# Runnable project examples
+# Run the Streamlit workspace
 
-These small examples show how to shape different products on top of the platform without starting from a blank page. The first three are thin clients of the running platform API. The multi-agent sample includes a local API factory with a deterministic scripted model so the handoff is visible without provider credentials.
-
-## Choose a starter
-
-| Example | Build this when… | Runnable project |
-|---|---|---|
-| Simple GenAI | You need a basic model-backed chat experience. | [simple_genai/](simple_genai/README.md) |
-| RAG | Answers should be grounded in a private/curated document collection. | [rag/](rag/README.md) |
-| Single agent | You need bounded tool use, but not a team of agents. | [single_agent/](single_agent/README.md) |
-| Multi-agent | You need specialized agents and explicit handoff paths. | [multi_agent/](multi_agent/README.md) |
-
-## Shared setup
-
-From the repository root, install the project and run its API:
+Use Python 3.12 and uv from the repository root. The UI calls FastAPI over HTTP. It never opens a database, constructs a model or imports the backend container.
 
 ```bash
-make install
+# Terminal 1
+uv sync --locked --extra dev --extra examples
 make run
 ```
 
-Run example modules from the repository root in the active `.venv`:
-
 ```bash
-.venv/bin/python -m examples.simple_genai.app "Explain what this service does"
-.venv/bin/python -m examples.rag.app "What is the support response target?"
-.venv/bin/python -m examples.single_agent.app "Find the response target and summarize it"
+# Terminal 2
+make ui
 ```
 
-The local API uses deterministic fake model tiers and in-memory defaults. The RAG example indexes its sample data in the API process; restart the API and run it again to rebuild that in-memory index. Local header-auth identity is only appropriate for a server bound to localhost. Do not expose the development service publicly.
+Visit [the workspace](http://127.0.0.1:8501) and choose **Check API**. The expected status is `ready`. Inspect request schemas in [FastAPI docs](http://127.0.0.1:8000/docs). Existing virtual environments can use `make install-examples` instead of syncing. Avoid running the setup command in an environment with unrelated packages.
 
-Optional client environment variables:
+| Page | Try this | API calls |
+|---|---|---|
+| [Chat](simple_genai/ui.py) | Send a question, follow up, expand response details and submit a correction. | POST /v1/chat/stream and /v1/feedback |
+| [Knowledge base](rag/ui.py) | Index the sample guide, ask the default question and inspect the quote. Upload Markdown, HTML or plain text under Manage documents. | POST and GET /v1/documents, DELETE /v1/documents/{id}, POST /v1/rag/answer and /v1/feedback |
+| [Cost estimator](single_agent/ui.py) | Run the default calculation. Expect USD 3.90. Lower the step cap to one and observe a partial stop. | POST /v1/agents/run with estimator |
+| [Research team](multi_agent/ui.py) | Index the guide once and run the question. Look for investigator:search_knowledge → investigator:handoff → editor:final. | POST /v1/documents and /v1/agents/run |
+| [Support desk](complex_genai/README.md) | Try a ticket before indexing, then add the guide and prepare it again. Check reviewer notes, edit and download. | POST /v1/documents and /v1/workflows/support |
+
+The [entry point](app.py) owns navigation and errors. [Shared widgets](_shared/ui.py) reuse the [FastAPI client](_shared/client.py). Each original directory also contains a command-line client. The separate scripted multi-agent factory is optional and is only for the legacy two-role CLI demo.
+
+## What runs locally
+
+The default model echoes chat, extracts a first sentence for RAG, selects tools deterministically and simulates drafting and review. Retrieval, calculator execution, prompt loading, tool policy, handoffs, metering and feedback run through the real server. Use a tool-capable provider for quality evaluation. Restarting or reloading the API clears local memory. Sample uploads get new IDs, so repeated indexing creates additional records.
+
+## Connection and identity
+
+Set variables in the **UI process** before starting Streamlit. Only supply the platform token here. Model credentials belong to the API and workers.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `GENAI_API_URL` | `http://127.0.0.1:8000` | API URL for client examples. |
-| `GENAI_EXAMPLE_TENANT` | `default` | Development tenant header. |
-| `GENAI_EXAMPLE_USER` | `example-user` | Development user header. |
-| `GENAI_EXAMPLE_GROUPS` | `eng` | Development group header, used for ACL examples. |
-| `GENAI_EXAMPLE_BEARER_TOKEN` | unset | Optional bearer token for an API configured with JWT auth; if present, header identity values are not sent. |
+| GENAI_API_URL | http://127.0.0.1:8000 | Platform base URL |
+| GENAI_EXAMPLE_TENANT | default | Local development tenant |
+| GENAI_EXAMPLE_USER | example-user | Local development subject |
+| GENAI_EXAMPLE_GROUPS | eng | Local comma-separated groups |
+| GENAI_EXAMPLE_BEARER_TOKEN | unset | Replaces all identity headers. Remote connections require HTTPS and a token. |
 
-## Tunable design checklist
+**Keep this workspace on loopback.** All sessions share the server process identity. For a hosted product, authenticate each browser session and construct a client with that user's short-lived access token. Clear history and cached views on account changes. Never cache a caller's authenticated client globally. Default uploads grant access to that API subject. Search includes all visible sources, including earlier uploads.
 
-Before using an example as a real product, make these decisions intentionally:
+## Troubleshooting
 
-- **Model:** provider, model tier, allowed providers, credentials, context/output limits, temperature, timeouts, retries, and spend limits.
-- **Data:** tenant isolation, document ACLs, source/retention rules, PII handling, and whether prompts/responses may be logged or sent to external processors.
-- **Retrieval:** parser types, chunking/profile, embedding model/dimensions, vector/lexical strategy, top-k, reranking, citations, and index refresh lifecycle.
-- **Agents:** tool allowlist, JSON schemas, risk level, authorization, approvals, retries/idempotency, max steps/tool calls, wall-clock deadline, and maximum spend.
-- **Runtime:** sync vs queue/worker, concurrency, persistent adapters, authentication, environment settings, health checks, alerts, and deployment values.
+- If readiness fails, check the API terminal and the base URL. HTTP 401 or 403 usually indicates a token, tenant or policy mismatch.
+- If no citations appear, inspect document status, owner and ACL. Index again after a local reload. Quarantined content stays out of retrieval.
+- After a timeout, look up the request ID in server logs before retrying an action. The client never automatically retries writes.
+- Run `.venv/bin/python -m pytest tests/integration/test_workspace.py -q` to exercise all five pages with an isolated loopback API.
 
-For detailed project traces, configurable options, recommended file changes, and feature growth paths, read [Project-type guidance](../docs/guidance/project-types.md). The broader repository map remains in [docs/guidance/](../docs/guidance/README.md).
+Continue with the [project recipes](../docs/guidance/project-types.md) and [release checklist](../docs/guidance/production.md).

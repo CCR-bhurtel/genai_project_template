@@ -1,5 +1,11 @@
 # Single-agent application
 
+## Streamlit
+
+Follow the [workspace instructions](../README.md) and select **Cost estimator**. Edit volumes and token rates, then inspect calculator output and run limits. This role has no handoffs. The CLI below uses the researcher role by default. See [ui.py](ui.py).
+
+## CLI companion
+
 This example runs one bounded agent through `POST /v1/agents/run`. The platform's configured `researcher` agent can search the tenant-visible knowledge base and use its configured low-risk tools.
 
 ## Run it
