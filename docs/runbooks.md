@@ -18,7 +18,7 @@ Pushing to `main` runs the deploy workflow (`.github/workflows/deploy.yml`):
 **First-time setup**
 1. Create the GitHub Environments `staging` and `production`, each with a `KUBECONFIG_B64` secret, and add required reviewers to `production`.
 2. Provide the `genai-platform-secrets` Secret in each namespace, for example from External Secrets. It must contain `GENAI__POSTGRES__DSN`, `GENAI__REDIS__URL` and the provider API keys.
-3. Edit `configs/environments/prod.yaml`: set the JWT issuer, audience and JWKS URL, `http.trusted_hosts` and `http.cors_origins`.
+3. Configure all model tiers and the reconciliation receiver using the [release checklist](guidance/production.md). Edit `configs/environments/prod.yaml`: set the JWT issuer, audience and JWKS URL, `http.trusted_hosts` and `http.cors_origins`.
 4. Edit `deploy/k8s/overlays/prod/ingress.yaml`: set the host and TLS issuer.
 5. Match the NetworkPolicy namespace selectors (`ingress-nginx`, `monitoring`) to your cluster.
 

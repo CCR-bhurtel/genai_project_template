@@ -8,7 +8,8 @@ This guide explains how to explore this codebase in a deliberate order, where be
 2. Read [Repository map](repository-map.md) to understand folders and modules, then follow a feature end to end using [Feature traces](feature-traces.md).
 3. Use [Project-type guidance](project-types.md) and its runnable examples when choosing simple GenAI, RAG, agent, or multi-agent patterns.
 4. Use [Starting a project from this template](starting-a-project.md) when adapting it to another product.
-5. Check the code and tests whenever guidance and implementation seem inconsistent; executable behavior wins.
+5. Follow the [production checklist](production.md) for provider setup, worker contracts and release verification.
+6. Check the code and tests whenever guidance and implementation seem inconsistent; executable behavior wins.
 
 ## Three complementary ways to explore
 

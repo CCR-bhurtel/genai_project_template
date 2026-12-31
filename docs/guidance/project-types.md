@@ -1,17 +1,17 @@
 # Build different project types from this template
 
-Use this guide to choose a project shape, run its working example, and follow the code paths you will customize. Each starter under `examples/` is deliberately small; the production platform remains the shared runtime that handles settings, identity, model routing, guardrails, budgets, adapters, and operations.
+Use this guide to choose a project shape, run its working example, and follow the code paths you will customize. All five applications share a FastAPI runtime for identity, routing, guardrails, budgets and storage.
 
 ## Start with the shared platform
 
 From the repository root:
 
 ```bash
-make install
+uv sync --locked --extra dev --extra examples
 make run
 ```
 
-This starts the platform API locally at `http://127.0.0.1:8000`. In another terminal, run one or more sample clients using `.venv/bin/python -m ...`. Examples use the local configured fake provider and do not require provider credentials. The RAG example indexes data into the selected local in-memory adapters, so rerun ingestion after restarting the API.
+This starts the platform API locally at `http://127.0.0.1:8000`. Run `make ui` in a second terminal and open [Streamlit](http://127.0.0.1:8501). The CLI commands below are additional ways to exercise the endpoints. Examples use the local configured fake provider and do not require provider credentials. The RAG example indexes data into the selected local in-memory adapters, so rerun ingestion after restarting the API.
 
 - Browse all samples at [examples/README.md](../../examples/README.md).
 - Shared request/identity helper: [examples/_shared/client.py](../../examples/_shared/client.py).
@@ -26,15 +26,26 @@ This starts the platform API locally at `http://127.0.0.1:8000`. In another term
 | RAG | Responses must be informed by a controlled corpus and cite evidence. | Ingestion pipeline, retrieval, ACL and grounded answer use case. | [examples/rag](../../examples/rag/README.md) |
 | Single agent | The model must select from a small set of tools and complete a bounded task. | Agent supervisor, tool registry/gate, budget/loop guards. | [examples/single_agent](../../examples/single_agent/README.md) |
 | Multi-agent | Distinct roles need to pass work between one another. | Agent catalog plus supervisor-managed handoff graph. | [examples/multi_agent](../../examples/multi_agent/README.md) |
+| Fixed workflow | The same stages must run in a defined order with explicit stop conditions. | RAG, drafting and review. | [Support desk](../../examples/complex_genai/README.md) |
 | Hybrid product | A user journey needs more than one of these. | Compose the existing application services; do not duplicate model/security plumbing. | Start with one sample and add one capability at a time. |
 
 **Important:** this platform's multi-agent behavior is sequential handoff, not parallel execution. If you need concurrent agent tasks, design a separate orchestration layer with explicit cancellation, state merge/conflict, budget accounting, and failure semantics.
 
+## Start a new application
+
+1. Create a repository from the template and run the local smoke test in [examples](../../examples/README.md). Keep a copy of the passing eval report for comparison.
+2. Write one acceptance case and one refusal or failure case. Define whose data is visible, the expected answer format, a latency target and a spend budget.
+3. Copy the closest `examples/<type>/ui.py` to a new package and register its render function in [examples/app.py](../../examples/app.py). Keep browser state in Streamlit and call the shared client. Add an API route only for a new business operation.
+4. Put orchestration under `src/genai_platform/application/use_cases`. For external systems define a domain port, implement an outbound adapter and wire it in bootstrap. Keep provider keys, tool permissions and tenant policy on the server.
+5. Extend [the UI integration test](../../tests/integration/test_workspace.py), then run the [release checks](production.md). Remove sample roles, prompts, tenants, routes and fixtures your application does not need.
+
 ## 1. Simple GenAI application
+
+Start with [Chat](../../examples/simple_genai/ui.py). Customize chat.system, cap history and decide how long to retain feedback. Verify that a cancelled stream leaves history unchanged and a correction references the correct response ID.
 
 ### What you build
 
-A small chat interface that sends messages to the configured model and returns text plus metadata. The working example is a CLI client; it calls the platform API rather than reimplementing auth, routing, guardrails, and spend accounting.
+A small chat interface that sends messages to the configured model and returns text plus metadata. The CLI companion uses JSON chat. Like the streaming page, it calls the platform API rather than reimplementing auth, routing, guardrails, and spend accounting.
 
 ### Run the project
 
@@ -81,6 +92,8 @@ Read [chat route](../../src/genai_platform/adapters/inbound/http/fastapi/routes/
 6. Configure real provider/deployment only after local behavior and spend policy are tested.
 
 ## 2. RAG application
+
+Start with [Knowledge base](../../examples/rag/ui.py). Replace sample upload with a controlled source, define ACLs and test a private document with a second user. For file parsers use POST /v1/documents. For text that is already extracted use POST /v1/ingest.
 
 ### What you build
 
@@ -138,6 +151,8 @@ Read the [ingest route](../../src/genai_platform/adapters/inbound/http/fastapi/r
 
 ## 3. Single-agent application
 
+Start with [Cost estimator](../../examples/single_agent/ui.py). Its estimator role can only call calculator and has no handoffs. Replace the expression builder with your own input form, register one tool and test allow, deny and timeout paths. The researcher CLI below exercises a different role with search access.
+
 ### What you build
 
 A bounded model loop that can call a limited set of tools. The runnable CLI submits a task to the existing researcher agent and reports the result/trajectory. Tool definitions, schemas, policies and platform hard caps live in the platform rather than client input.
@@ -190,9 +205,11 @@ Read [agents route](../../src/genai_platform/adapters/inbound/http/fastapi/route
 
 ## 4. Multi-agent application
 
+Start with [Research team](../../examples/multi_agent/ui.py) on the normal API. Index the guide, run the investigator and inspect the trajectory. The investigator can search and transfer to editor. The editor has no tools or outgoing edges. Add a role only when its permissions or responsibility differ. Verify that disallowed handoffs cannot reach privileged tools.
+
 ### What you build
 
-A team of role-specialized agents with explicit handoff transitions. In this platform, one active agent executes at a time; the supervisor controls handoff and shares a bounded run budget. The example uses a scripted local model override to guarantee a researcher → operator transfer without credentials.
+A team of role-specialized agents with explicit handoff transitions. In this platform, one active agent executes at a time; the supervisor controls handoff and shares a bounded run budget. The optional CLI demo below uses a scripted local model override to guarantee a researcher → operator transfer without credentials.
 
 ### Run the deterministic project
 
@@ -250,6 +267,15 @@ Read [multi-agent example server](../../examples/multi_agent/api.py), [multi-age
 5. Keep tools role-specific; gate side effects and maintain approval, audit, idempotency, and resume semantics.
 6. Use scripted turns for deterministic tests; use provider-backed evals only for behavior that requires a real model.
 7. Measure the multi-agent design against a single-agent baseline. Remove agents/handoffs that do not improve quality enough to justify added tokens and latency.
+
+## 5. Fixed multi-step application
+
+Start with [Support desk](../../examples/complex_genai/README.md). Choose this pattern when the application decides the next stage. The [workflow route](../../src/genai_platform/adapters/inbound/http/fastapi/routes/workflows.py) owns HTTP validation and timeout. The [application service](../../src/genai_platform/application/use_cases/support.py) decides whether evidence permits drafting and whether the draft is complete enough for review.
+
+1. Define the input and result schemas. Include an explicit state for missing evidence or a truncated stage.
+2. Add each stage prompt to configs/prompts.yaml. Pass prior output as untrusted data, record prompt versions and sum token usage.
+3. Set a total deadline and limits per stage. For long work, persist transitions with idempotency keys and resume from the last committed stage.
+4. Test each branch, including a different user asking the same question and a provider failing between stages. Evaluate drafts and reviewer notes separately.
 
 ## Other common application shapes
 
