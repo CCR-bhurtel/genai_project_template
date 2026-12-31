@@ -18,10 +18,10 @@ dependencies = [
   "pyjwt[crypto]>=2.9",          # OIDC/JWT verification (auth.mode=jwt)
   "prometheus-client>=0.20",     # /metrics (adapters.metrics=prometheus)
   "python-multipart>=0.0.9",     # document uploads
-  "pytest>=9.2.0",
 ]
 
 [project.optional-dependencies]
+examples = ["streamlit>=1.42,<2"]
 redis = ["redis>=5.0"]
 postgres = ["asyncpg>=0.29", "alembic>=1.13", "sqlalchemy>=2.0", "psycopg[binary]>=3.2"]
 pdf = ["pypdf>=5.0"]

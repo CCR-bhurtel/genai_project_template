@@ -52,3 +52,11 @@ def test_registry_rejects_unknown_adapter() -> None:
 def test_missing_environment_file(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         load_settings(CONFIG_DIR, env="does-not-exist")
+
+
+async def test_unconfigured_prod_refuses_startup():
+    from genai_platform.bootstrap.container import build_container
+    from genai_platform.domain.errors import ConfigurationError
+
+    with pytest.raises(ConfigurationError, match="real providers"):
+        await build_container(load_settings(env="prod"))

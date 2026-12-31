@@ -101,7 +101,7 @@ async def main_async(
     regressions: list[str] = []
     run = None
     if record:
-        run = await versioning.record(
+        run = await versioning.prepare_run(
             reg,
             settings=settings,
             env=env,
@@ -113,7 +113,7 @@ async def main_async(
             dataset_versions=versions,
         )
     if baseline and run is not None:
-        prior = [r for r in await store.list_runs(label=label, passed=True, limit=20) if r.run_id != run.run_id]
+        prior = await store.list_runs(label=label, passed=True, limit=1)
         if prior:
             cmp = compare_runs(
                 prior[0],
@@ -132,6 +132,9 @@ async def main_async(
             regressions += [f"{s}:{c}" for s, cs in cmp.case_regressions.items() for c in cs]
         else:
             print(f"no passing baseline with label {label!r} yet: this run becomes the baseline")
+    if run is not None:
+        # A regression must never become the next passing baseline.
+        run = await reg.record_run(run.model_copy(update={"passed": not failed and not regressions}))
     report = {
         "generated_at": datetime.now(UTC).isoformat(),
         "environment": settings.app.environment,

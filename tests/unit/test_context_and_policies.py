@@ -26,13 +26,14 @@ class TestPacker:
     def test_pins_contiguous_markers_skipping_oversized_chunks(self) -> None:
         packer = ContextPacker(approx_tokens)
         hits = [mkhit(1, 30, 0.9), mkhit(2, 500, 0.8), mkhit(3, 30, 0.7)]
-        alloc = ContextAllocation(system=10, history=0, retrieval=150, output=100)
+        alloc = ContextAllocation(system=10, history=0, retrieval=200, output=100)
         packed = packer.pack(system_prompt="sys", question="what?", allocation=alloc, hits=hits)
         assert sorted(packed.citation_map) == [1, 2]
         assert packed.citation_map[2].chunk.chunk_id == "c3"  # renumbered after the skip
         assert packed.dropped_hits == 1
         assert packed.messages[0].content == "sys" and packed.messages[-1].content == "what?"
         assert "[2] (source: d3#c3)" in packed.messages[1].content
+        assert packed.messages[1].content.count("<</untrusted_data>>") == 2
 
     def test_history_evicts_oldest_first_and_never_drops_question(self) -> None:
         packer = ContextPacker(approx_tokens)

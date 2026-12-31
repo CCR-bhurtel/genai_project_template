@@ -97,3 +97,19 @@ async def test_streaming_parser_and_usage(make_container: Callable[..., Any], al
     c = await make_container(**{"llm:standard": llm})
     resp = await c.chat.complete(alice, ChatRequest(messages=(Message(role="user", content="x"),)))
     assert resp.text == "Hello streaming world" and resp.usage.output_tokens == 3
+
+
+async def test_incomplete_stream_never_finishes_successfully():
+    from genai_platform.domain.errors import ProviderError
+
+    model = OpenAICompatibleLLM(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, content=b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')
+        )
+    )
+    try:
+        with pytest.raises(ProviderError, match="incomplete"):
+            async for _ in model.stream(LLMRequest(messages=(Message(role="user", content="question"),), model="test")):
+                pass
+    finally:
+        await model.aclose()

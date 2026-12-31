@@ -71,3 +71,19 @@ async def test_agent_guard_suite_all_cases_pass() -> None:
     report = await agent_guards.run()
     failed = [c for c in report["cases"] if not c["passed"]]
     assert not failed, failed
+
+
+async def test_regression_cannot_replace_passing_baseline(monkeypatch, tmp_path):
+    from evals.runners import ci_gate
+
+    costs = iter([0.01, 0.02, 0.02])
+
+    async def suite(env):
+        return {"metrics": {"agent_guard_pass_rate": 1.0, "eval_cost_usd": next(costs)}}
+
+    monkeypatch.setitem(ci_gate.SUITES, "agent_guards", suite)
+    for expected in (0, 1, 1):
+        rc = await ci_gate.main_async(
+            ["agent_guards"], "local", tmp_path, baseline=True, store_path=str(tmp_path / "eval.db")
+        )
+        assert rc == expected

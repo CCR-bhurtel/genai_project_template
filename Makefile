@@ -8,11 +8,11 @@ install:
 	$(UV) pip install --python $(PY) -e ".[dev]"
 
 fmt:
-	$(PY) -m ruff format src tests evals workers
-	$(PY) -m ruff check --fix src tests evals workers
+	$(PY) -m ruff format src tests evals workers examples
+	$(PY) -m ruff check --fix src tests evals workers examples
 
 lint:
-	$(PY) -m ruff check src tests evals workers
+	$(PY) -m ruff check src tests evals workers examples
 
 typecheck:
 	$(PY) -m mypy
@@ -88,3 +88,10 @@ k8s-render:
 	for o in staging prod; do kubectl kustomize deploy/k8s/overlays/$$o > /dev/null && echo "$$o ok" || exit 1; done
 
 check: lint typecheck unit contract chaos
+
+.PHONY: install-examples ui
+install-examples:
+	$(UV) pip install --python $(PY) -e ".[dev,examples]"
+
+ui:
+	$(PY) -m streamlit run examples/app.py --server.address 127.0.0.1 --browser.gatherUsageStats false

@@ -167,3 +167,27 @@ class TestJobRunner:
         runner, q, _ = make_runner(slow)
         await q.enqueue(Job(job_id="j", kind="k", tenant_id="t"))
         assert await runner.run_once() is JobOutcome.ACKED
+
+
+async def test_relay_holds_failed_delivery_for_retry(make_container):
+    import httpx
+    import pytest
+
+    from genai_platform.domain.ports.queue import OutboxEvent
+    from workers.reconciliation_worker import ReconciliationClient, relay_outbox
+
+    c = await make_container()
+    event = OutboxEvent(event_id="e-1", topic="example", payload={}, created_at=c.clock.now())
+    await c.ports.outbox.add(event)
+    statuses = iter([503, 202])
+
+    def handler(request):
+        assert request.headers["Idempotency-Key"] == event.event_id
+        return httpx.Response(next(statuses))
+
+    async with httpx.AsyncClient(base_url="https://example.test", transport=httpx.MockTransport(handler)) as client:
+        service = ReconciliationClient(client)
+        with pytest.raises(httpx.HTTPStatusError):
+            await relay_outbox(c, service.publish)
+        assert await relay_outbox(c, service.publish) == 1
+        assert await relay_outbox(c, service.publish) == 0

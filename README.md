@@ -30,10 +30,27 @@ make run
 
 The API is available at `http://localhost:8000`. Interactive documentation is available at `http://localhost:8000/docs`.
 
-Useful health endpoints:
+### Run the five Streamlit applications
+
+With the API running, use another terminal at the repository root.
+
+```bash
+make install-examples
+make ui
+```
+
+Open [the local workspace](http://127.0.0.1:8501). Try streaming chat, document Q&A, calculator-based cost estimation, a research and editing team, or the support desk workflow. All five call the same FastAPI application. The workspace uses one server identity and is intended for local use.
+
+- [Walk through the examples](examples/README.md)
+- [Start a project by application type](docs/guidance/project-types.md)
+- [Connect providers and prepare a release](docs/guidance/production.md)
+
+Production startup rejects fake model tiers. The checked-in production overlay requires real model, identity and infrastructure configuration.
+
+Useful health endpoints (metrics require the Prometheus adapter)
 
 ```text
-/healthz
+/livez
 /readyz
 /metrics
 ```
@@ -87,7 +104,7 @@ make validate-config
 Print effective configuration with secrets masked:
 
 ```bash
-genai-platform print-config --env local
+genai-platform --env local print-config
 ```
 
 See `configs/base.yaml` for the complete adapter registry and platform defaults. Provider credentials are named in `configs/models.yaml` and can be supplied through environment variables.
@@ -114,7 +131,7 @@ make k8s-render      # Render and validate Kubernetes overlays
 The installed `genai-platform` command provides common operational actions:
 
 ```bash
-genai-platform validate-config --env prod
+genai-platform --env prod validate-config
 genai-platform load --file documents.jsonl
 genai-platform reindex --tenant acme
 genai-platform prompts list --tenant acme
@@ -194,7 +211,7 @@ evals/                   Eval suites, datasets, runners, reports, and CLI
 tests/                   Unit, contract, integration, and chaos tests
 deploy/                  Kubernetes and observability manifests
 docs/                    Compliance and operational runbooks
-examples/               Runnable simple chat, RAG, agent, and multi-agent starters
+examples/               Streamlit workspace and CLI clients for FastAPI
 ```
 
 ## Documentation
@@ -203,7 +220,7 @@ examples/               Runnable simple chat, RAG, agent, and multi-agent starte
 - `docs/memory.md` - memory architecture and APIs
 - `docs/runbooks.md` - deployment, rollback, and incident procedures
 - `docs/guidance/` - repository map, feature traces, and guide for adapting this template
-- `examples/` - runnable starters for simple GenAI, RAG, single-agent, and multi-agent projects
+- `examples/` - chat, RAG, single-agent, multi-agent and fixed workflow starters
 
 ## License
 

@@ -14,8 +14,8 @@ from genai_platform.application.jobs.leased_runner import JobOutcome
 from genai_platform.bootstrap.container import Container, build_container
 from genai_platform.domain.ports.telemetry import GenAI
 from tests.conftest import CONFIG_DIR, SAMPLE_DOCS
-from workers.agent_worker import make_agent_handler, make_runner
-from workers.ingest_worker import make_ingest_handler
+from workers.agent_worker import make_runner
+from workers.dispatch import shared_handlers
 from workers.reconciliation_worker import relay_outbox, run_audit
 
 H = {"X-Tenant-ID": "default", "X-User-ID": "alice", "X-Groups": "eng"}
@@ -44,12 +44,17 @@ def test_async_ingest_and_agent_jobs_processed_by_workers(settings_factory: Call
         c = holder["c"]
 
         async def drive() -> None:
-            runner = make_runner(c, {"ingest": make_ingest_handler(c), "agent.run": make_agent_handler(c)}, "w-1")
+            runner = make_runner(c, shared_handlers(c), "w-1")
             outcomes = [await runner.run_once() for _ in range(4)]
             assert outcomes == [JobOutcome.ACKED] * 4
             assert await runner.run_once() is None
             assert await relay_outbox(c, _noop_publish) == 3  # document.indexed events
-            assert await run_audit(c) == 0
+
+            async def usage(start, end):
+                assert start < end and end.hour == 0
+                return {tenant: 0.0 for tenant in c.settings.tenants}
+
+            assert await run_audit(c, usage) == 0
 
         client.portal.call(drive)  # type: ignore[union-attr]
 
@@ -66,7 +71,7 @@ def test_async_ingest_and_agent_jobs_processed_by_workers(settings_factory: Call
         assert r.json()["grounded"]
 
 
-async def _noop_publish(topic: str, payload: dict[str, object]) -> None:
+async def _noop_publish(event) -> None:
     return None
 
 

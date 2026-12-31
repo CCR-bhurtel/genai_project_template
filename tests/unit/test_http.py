@@ -211,3 +211,53 @@ class TestHttp:
             assert (
                 c.post("/v1/chat", headers=H, json={"messages": [{"role": "user", "content": "x"}]}).status_code == 401
             )
+
+
+def test_private_documents_and_support_workflow(client: TestClient) -> None:
+    bob = {**H, "X-User-ID": "bob"}
+    body = {"document_id": "support", "text": "Support responds in one business day."}
+    assert client.post("/v1/ingest", headers=H, json=body).is_success
+    assert client.get("/v1/documents/support", headers=H).json()["owner_id"] == "alice"
+    for queued in (False, True):
+        assert client.post("/v1/ingest", headers=bob, json={**body, "async_mode": queued}).status_code == 403
+    route = "/v1/workflows/support"
+    question = {"question": "When does support respond?"}
+    assert client.post(route, headers=H, json={"question": "  "}).status_code == 422
+    result = client.post(route, headers=H, json=question).json()
+    assert result["status"] == "needs_review" and result["citations"] and result["usage"]["input_tokens"] > 0
+    assert "hits" not in result and "acl_denied" not in result
+    denied = client.post(route, headers=bob, json=question).json()
+    assert denied["status"] == "insufficient_evidence" and not denied["draft"]
+    assert not denied["citations"] and denied["usage"]["input_tokens"] == 0
+
+
+def test_cache_preserves_case_and_whitespace(client: TestClient) -> None:
+    for value in ("ID AbC", "ID abc", "ID  abc"):
+        response = client.post("/v1/chat", headers=H, json={"messages": [{"role": "user", "content": value}]})
+        assert response.json()["text"] == "Echo: " + value
+
+
+def test_binary_upload_survives_queue(client: TestClient) -> None:
+    from genai_platform.application.jobs.leased_runner import JobOutcome
+    from workers.agent_worker import make_runner
+    from workers.ingest_worker import handlers
+
+    result = client.post(
+        "/v1/documents",
+        headers=H,
+        files={"file": ("test.txt", "Hello world".encode("utf-16"))},
+        data={"async_mode": "true"},
+    )
+    assert result.status_code == 202
+    container = client.app.state.container
+    runner = make_runner(container, handlers(container), "test-worker")
+    assert client.portal.call(runner.run_once) == JobOutcome.ACKED
+    assert client.get("/v1/documents", headers=H).json()[0]["chunk_count"] == 1
+
+
+def test_async_idempotency_is_per_user(client: TestClient) -> None:
+    data = {"task": "calculate", "async_mode": True, "idempotency_key": "request-1"}
+    for user, queued in [("alice", True), ("alice", False), ("bob", True)]:
+        response = client.post("/v1/agents/run", headers={**H, "X-User-ID": user}, json=data)
+        assert response.json()["queued"] is queued
+    assert client.post("/v1/agents/run", headers=H, json={**data, "entry_agent": "missing"}).status_code == 404

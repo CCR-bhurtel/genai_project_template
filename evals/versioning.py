@@ -74,7 +74,7 @@ async def pin_from_store(reg: EvalRegistry, pins: dict[str, int] | None = None) 
     return used
 
 
-async def record(
+async def prepare_run(
     reg: EvalRegistry,
     *,
     settings: Settings,
@@ -111,4 +111,4 @@ async def record(
         git_sha=snap.git_sha,
         report={k: {"cases": r.get("cases", [])} for k, r in results.items()},
     )
-    return await reg.record_run(run)
+    return run

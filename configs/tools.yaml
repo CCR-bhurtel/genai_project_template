@@ -28,3 +28,13 @@ agents:
     prompt: agent.operator
     tools: [notify_team, calculator]
     handoffs: [researcher]
+  estimator:
+    prompt: agent.estimator
+    tools: [calculator]
+  investigator:
+    prompt: agent.investigator
+    tools: [search_knowledge]
+    handoffs: [editor]
+  editor:
+    prompt: agent.editor
+    tools: []

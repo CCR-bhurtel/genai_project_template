@@ -203,3 +203,24 @@ async def test_quota_exhaustion_mid_run_raises_for_retry(
         await run(c, alice, {"a": agent()}, run_id="r-q", fencing_token=1)
     cp = await c.ports.stm.load_checkpoint("r-q")
     assert cp is not None and cp.step == 1  # resumable
+
+
+async def test_parallel_calls_share_cap_across_resume(make_container, settings_factory, alice):
+    llm = ScriptedLLM(
+        [
+            ScriptedTurn(tool_calls=[("calculator", {"expression": "1+1"}), ("calculator", {"expression": "3+3"})]),
+            ScriptedTurn(tool_calls=[("calculator", {"expression": "8+1"})]),
+            ScriptedTurn(text="done"),
+        ]
+    )
+    settings = settings_factory(tools={"policies": {"calculator": {"max_calls_per_run": 1}}})
+    c = await make_container(settings=settings, **{"llm:standard": llm})
+    agents, _ = await c.agent_specs(alice, "cap")
+    args = dict(run_id="cap", agents=agents, entry_agent="estimator", task="estimate")
+    from genai_platform.domain.models.budgets import RunBudget
+
+    await c.agents.run(alice, **args, budget=RunBudget(max_steps=1))
+    await c.agents.run(alice, **args, resume=True)
+    tools = [m.content for m in llm.requests[-1].messages if m.role == "tool"]
+    assert len(tools) == 3 and "2" in tools[0]
+    assert all("call limit" in m for m in tools[1:])
