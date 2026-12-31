@@ -91,6 +91,8 @@ async def run_until_signal(
         await asyncio.wait_for(container.ports.tracer.flush(), timeout=settings.app.drain_buffer_seconds)
     await container.aclose()
     log.info("worker_stopped", worker=name)
+    if done:
+        task.result()  # propagate startup or processing failures after cleanup
 
 
 async def periodic(stop: asyncio.Event, interval_seconds: float, fn: Callable[[], Awaitable[None]]) -> None:

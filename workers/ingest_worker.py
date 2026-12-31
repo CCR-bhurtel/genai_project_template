@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 from collections.abc import Awaitable, Callable
 
@@ -14,6 +15,7 @@ from genai_platform.domain.models.rag import Document
 from genai_platform.domain.ports.queue import Job
 from workers._runtime import drain_all, run_until_signal
 from workers.agent_worker import make_runner
+from workers.dispatch import shared_handlers
 
 
 def _fence(container: Container, job: Job, ctx: JobContext) -> Callable[[], Awaitable[None]]:
@@ -31,7 +33,10 @@ def make_ingest_handler(container: Container) -> JobHandler:
     async def handle(job: Job, ctx: JobContext) -> JobResult:
         fence = _fence(container, job, ctx)
         if job.kind == "ingest.raw":
-            raw = RawDocument.model_validate(job.payload["raw"])
+            payload = dict(job.payload["raw"])
+            if job.payload.get("encoding") == "base64":
+                payload["content"] = base64.b64decode(payload["content"], validate=True)
+            raw = RawDocument.model_validate(payload)
             await container.ingest.ingest_raw(raw, fence_check=fence)
         else:
             doc = Document.model_validate(job.payload["document"])
@@ -85,7 +90,7 @@ async def main() -> None:
 
     async def body(container: Container, stop: asyncio.Event) -> None:
         owner = f"{container.settings.app.instance_id}:ingest:{os.getpid()}"
-        runners.extend(make_runner(container, handlers(container), f"{owner}:{i}") for i in range(concurrency))
+        runners.extend(make_runner(container, shared_handlers(container), f"{owner}:{i}") for i in range(concurrency))
         async with asyncio.TaskGroup() as tg:
             for r in runners:
                 tg.create_task(r.run_forever())

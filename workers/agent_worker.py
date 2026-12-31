@@ -23,6 +23,7 @@ from genai_platform.domain.models.budgets import RunBudget, StopReason
 from genai_platform.domain.models.tenancy import Principal
 from genai_platform.domain.ports.queue import Job
 from workers._runtime import drain_all, run_until_signal
+from workers.dispatch import shared_handlers
 
 
 def make_agent_handler(container: Container) -> JobHandler:
@@ -97,10 +98,7 @@ async def main() -> None:
 
     async def body(container: Container, stop: asyncio.Event) -> None:
         owner = f"{container.settings.app.instance_id}:agent:{os.getpid()}"
-        runners.extend(
-            make_runner(container, {"agent.run": make_agent_handler(container)}, f"{owner}:{i}")
-            for i in range(concurrency)
-        )
+        runners.extend(make_runner(container, shared_handlers(container), f"{owner}:{i}") for i in range(concurrency))
         async with asyncio.TaskGroup() as tg:
             for r in runners:
                 tg.create_task(r.run_forever())
