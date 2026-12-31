@@ -100,7 +100,6 @@ class _RunState:
     messages: list[Message]
     usage: TokenUsage = field(default_factory=TokenUsage)
     trajectory: list[str] = field(default_factory=list)
-    last_text: str = ""
     tool_counts: Counter[str] = field(default_factory=Counter)
     approval_context: dict[str, Any] = field(default_factory=dict)
     prompt_refs: tuple[str, ...] = ()
@@ -184,6 +183,7 @@ class AgentSupervisor:
             if cp is not None:
                 restored = True
                 state = _RunState(run_id=run_id, active=cp.active_agent, messages=list(cp.messages), usage=cp.usage)
+                state.tool_counts = Counter(cp.tool_counts)
                 guard.restore(steps=cp.step, tool_calls=cp.tool_calls_made, cost_usd=cp.cost_usd)
         state.approval_context = approval_context or {}
         state.prompt_refs = prompt_refs
@@ -393,12 +393,13 @@ class AgentSupervisor:
 
         if not result.tool_calls:
             state.messages = [*messages, assistant]
-            state.last_text = result.text or state.last_text
             state.trajectory.append(f"{agent.name}:final")
             return _StepOutcome(kind="final", text=result.text)
 
         if (reason := guard.check_tool_calls(len(result.tool_calls))) is not None:
             return _StepOutcome(kind="stop", reason=reason)
+        if len({call.id for call in result.tool_calls}) != len(result.tool_calls):
+            return _StepOutcome(kind="stop", reason=StopReason.GUARDRAIL, detail="duplicate tool call identifiers")
         next_agent = state.active
         for call in result.tool_calls:
             state.trajectory.append(f"{agent.name}:{call.name}")
@@ -417,23 +418,28 @@ class AgentSupervisor:
         decisions: dict[str, GateDecision] = {}
         if self.tool_gate is not None:
             pending: list[str] = []
+            proposed = state.tool_counts.copy()
             for call in result.tool_calls:
                 if call.name == HANDOFF_TOOL:
+                    continue
+                if call.name not in agent.tools:
+                    decisions[call.id] = GateDecision(kind="deny", message="ERROR: tool unavailable to this agent")
                     continue
                 decision = await self.tool_gate.authorize(
                     principal,
                     run_id=state.run_id,
                     call=call,
-                    calls_so_far=state.tool_counts,
+                    calls_so_far=proposed,
                     context=state.approval_context,
                 )
                 decisions[call.id] = decision
+                if decision.kind in ("allow", "pending"):
+                    proposed[call.name] += 1
                 if decision.kind == "pending" and decision.approval_id:
                     pending.append(decision.approval_id)
             if pending:
                 # Commit the proposal (not its results) so a resume re-gates exactly these calls.
                 state.messages = [*messages, assistant]
-                state.last_text = result.text or state.last_text
                 await self._checkpoint(principal, state, guard, fencing_token, raise_stale=True)
                 return _StepOutcome(kind="awaiting", approvals=tuple(pending))
 
@@ -466,7 +472,6 @@ class AgentSupervisor:
         # Commit: the step completed, so this is now the last valid state.
         state.messages = [*messages, assistant, *tool_msgs]
         state.active = next_agent
-        state.last_text = result.text or state.last_text
         await self._checkpoint(principal, state, guard, fencing_token, raise_stale=True)
         if (
             reason := detector.observe_step(output_tokens=result.usage.output_tokens, state_hash=state_hash)
@@ -491,6 +496,7 @@ class AgentSupervisor:
             step=guard.steps,
             active_agent=state.active,
             messages=tuple(state.messages),
+            tool_counts=dict(state.tool_counts),
             tool_calls_made=guard.tool_calls,
             cost_usd=guard.cost_usd,
             usage=state.usage,
@@ -536,7 +542,7 @@ class AgentSupervisor:
         return AgentRunResult(
             run_id=state.run_id,
             status=status,
-            output=output if output is not None else state.last_text,
+            output=output or "",  # Only final, screened text may leave the supervisor.
             steps=guard.steps,
             tool_calls=guard.tool_calls,
             cost_usd=round(guard.cost_usd, 8),

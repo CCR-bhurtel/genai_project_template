@@ -35,6 +35,8 @@ def _validate(env: str | None) -> int:
         print(f"INVALID: {exc}", file=sys.stderr)
         return 1
     errors = registry.validate(settings)
+    if settings.is_production and any(t.provider == "fake" for t in settings.models.tiers.values()):
+        print("WARNING: fake model tiers will block production startup", file=sys.stderr)
     for err in errors:
         print(f"INVALID: {err}", file=sys.stderr)
     if not errors:

@@ -17,14 +17,15 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Literal
 
 from genai_platform.application.ingestion.chunking import Chunker, FixedChunker, chunk_text
 from genai_platform.application.security.guardrails import GuardrailService
-from genai_platform.domain.errors import ConfigurationError
+from genai_platform.domain.errors import AccessDenied, ConfigurationError, RetryableError
 from genai_platform.domain.models.documents import (
     DocumentQuery,
     DocumentRecord,
@@ -39,6 +40,7 @@ from genai_platform.domain.models.security import GuardAction, GuardContext, Gua
 from genai_platform.domain.policies.markdown import parse_markdown
 from genai_platform.domain.ports.clock import Clock
 from genai_platform.domain.ports.documents import DocumentParserPort, DocumentRegistryPort
+from genai_platform.domain.ports.lease import LeaseHeartbeat, LeasePort
 from genai_platform.domain.ports.llm import EmbeddingPort
 from genai_platform.domain.ports.queue import OutboxEvent, OutboxPort
 from genai_platform.domain.ports.telemetry import MetricsPort
@@ -112,6 +114,7 @@ class IngestPipeline:
         outbox: OutboxPort,
         clock: Clock,
         config: IngestConfig,
+        leases: LeasePort | None = None,
         registry: DocumentRegistryPort | None = None,
         chunker: Chunker | None = None,
         parsers: ParserRouter | None = None,
@@ -125,6 +128,7 @@ class IngestPipeline:
         self._clock = clock
         self.config = config
         self.registry = registry
+        self._leases = leases
         self.chunker: Chunker = chunker or FixedChunker(config.chunk_size, config.chunk_overlap)
         self.parsers = parsers
         self._guardrails = guardrails
@@ -160,7 +164,38 @@ class IngestPipeline:
         parsed = await self.parsers.parse(raw)
         return await self.ingest_parsed(parsed, fence_check=fence_check, force=force)
 
+    @asynccontextmanager
+    async def _writer(self, tenant: str, document: str, check: FenceCheck | None) -> AsyncIterator[FenceCheck | None]:
+        """Serialize competing API and worker writes to the same tenant document."""
+        leases = self._leases
+        if leases is None:
+            yield check
+            return
+        resource = "document:" + chunk_id(tenant, document, 0, "")
+        lease = await leases.acquire(resource, uuid.uuid4().hex, ttl_seconds=60)
+        if lease is None:
+            raise RetryableError("document update in progress")
+        try:
+            async with LeaseHeartbeat(leases, lease, interval_seconds=15, ttl_seconds=60) as heartbeat:
+
+                async def verify() -> None:
+                    if check:
+                        await check()
+                    heartbeat.ensure_held()
+                    if not await leases.validate_fence(resource, lease.fencing_token.value):
+                        raise RetryableError("document lease superseded")
+
+                yield verify
+        finally:
+            await leases.release(lease)
+
     async def ingest_parsed(
+        self, parsed: ParsedDocument, *, fence_check: FenceCheck | None = None, force: bool = False
+    ) -> IngestResult:
+        async with self._writer(parsed.tenant_id, parsed.document_id, fence_check) as check:
+            return await self._index(parsed, fence_check=check, force=force)
+
+    async def _index(
         self, parsed: ParsedDocument, *, fence_check: FenceCheck | None = None, force: bool = False
     ) -> IngestResult:
         markdown = parsed.markdown
@@ -169,6 +204,8 @@ class IngestPipeline:
         digest = content_hash(markdown, parsed.acl, extra=parsed.title or "")
         profile = self.index_profile
         existing = await self.registry.get(parsed.tenant_id, parsed.document_id) if self.registry else None
+        if existing and parsed.owner_id != existing.owner_id:
+            raise AccessDenied("document ownership changed before indexing")
         if (
             existing is not None
             and not force
@@ -226,8 +263,12 @@ class IngestPipeline:
         self, tenant_id: str, document_id: str, *, purge: bool = False, fence_check: FenceCheck | None = None
     ) -> bool:
         """Remove a document from every index. ``purge`` also drops the registry row (erasure)."""
-        if fence_check is not None:
-            await fence_check()
+        async with self._writer(tenant_id, document_id, fence_check) as check:
+            if check:
+                await check()
+            return await self._remove(tenant_id, document_id, purge)
+
+    async def _remove(self, tenant_id: str, document_id: str, purge: bool) -> bool:
         removed = await self._vector.delete_document(tenant_id, document_id)
         await self._lexical.delete_document(tenant_id, document_id)
         known = False

@@ -1,7 +1,6 @@
-"""Token-exact context packing with pinned citation markers.
+"""Budgeted context packing with pinned citation markers.
 
-* Token counts come from the model adapter's tokenizer (``LLMPort.count_tokens``), never from
-  character heuristics, so the packed prompt is guaranteed to fit.
+* Token counts come from the model adapter's tokenizer (``LLMPort.count_tokens``), which may be approximate.
 * Retrieved chunks are numbered ``[1]..[n]`` *after* selection, so markers are contiguous and
   each marker maps to exactly one chunk in ``citation_map`` (used to validate the answer).
 * Eviction order follows ``domain.policies.context_budget.EvictionPriority``: system prompt and
@@ -13,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
+from genai_platform.application.security.spotlight import wrap_untrusted
 from genai_platform.domain.models.messages import Message
 from genai_platform.domain.models.rag import RetrievalHit
 from genai_platform.domain.policies.context_budget import ContextAllocation
@@ -37,7 +37,8 @@ class PackedContext:
 
 def format_source(marker: int, hit: RetrievalHit) -> str:
     c = hit.chunk
-    return f"[{marker}] (source: {c.document_id}#{c.chunk_id})\n{c.text.strip()}"
+    block = f"[{marker}] (source: {c.document_id}#{c.chunk_id})\n{c.text.strip()}"
+    return wrap_untrusted(block, source=str(marker))
 
 
 class ContextPacker:

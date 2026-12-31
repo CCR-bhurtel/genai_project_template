@@ -24,7 +24,12 @@ from genai_platform.domain.models.messages import (
     ToolCall,
 )
 
-_FINISH = {"stop": FinishReason.STOP, "length": FinishReason.LENGTH, "tool_calls": FinishReason.TOOL_CALLS}
+_FINISH = {
+    "content_filter": FinishReason.CONTENT_FILTER,
+    "stop": FinishReason.STOP,
+    "length": FinishReason.LENGTH,
+    "tool_calls": FinishReason.TOOL_CALLS,
+}
 
 
 def to_openai_messages(messages: tuple[Message, ...]) -> list[dict[str, Any]]:
@@ -144,6 +149,7 @@ class OpenAICompatibleLLM:
                     body = (await resp.aread()).decode(errors="replace")
                     raise map_http_error(resp.status_code, provider=self._provider, headers=resp.headers, body=body)
                 finish: FinishReason | None = None
+                usage = None
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -153,18 +159,20 @@ class OpenAICompatibleLLM:
                     data = json.loads(payload)
                     if data.get("usage"):
                         u = data["usage"]
-                        yield LLMChunk(
-                            usage=TokenUsage(
-                                input_tokens=u.get("prompt_tokens", 0), output_tokens=u.get("completion_tokens", 0)
-                            ),
-                            finish_reason=finish or FinishReason.STOP,
+                        usage = TokenUsage(
+                            input_tokens=u.get("prompt_tokens", 0), output_tokens=u.get("completion_tokens", 0)
                         )
                     for choice in data.get("choices") or []:
                         delta = (choice.get("delta") or {}).get("content")
                         if delta:
                             yield LLMChunk(delta=delta)
                         if choice.get("finish_reason"):
-                            finish = _FINISH.get(choice["finish_reason"], FinishReason.STOP)
+                            finish = _FINISH.get(choice["finish_reason"], FinishReason.ERROR)
+                if finish is None:
+                    raise ProviderError("incomplete upstream stream", provider=self._provider)
+                yield LLMChunk(usage=usage, finish_reason=finish)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise ProviderError("invalid upstream stream", provider=self._provider) from exc
         except httpx.ConnectTimeout as exc:
             raise ConnectTimeout(str(exc)) from exc
         except httpx.TransportError as exc:

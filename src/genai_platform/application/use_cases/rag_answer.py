@@ -25,6 +25,7 @@ Caching and invalidation:
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -40,8 +41,7 @@ from genai_platform.application.tenancy import TenantDirectory
 from genai_platform.application.use_cases.chat_stream import estimate_prompt_tokens
 from genai_platform.application.use_cases.retrieval import Retriever
 from genai_platform.domain.errors import DomainError
-from genai_platform.domain.models.budgets import canonical_json
-from genai_platform.domain.models.messages import Citation, LLMRequest, Message, TokenUsage
+from genai_platform.domain.models.messages import Citation, FinishReason, LLMRequest, Message, TokenUsage
 from genai_platform.domain.models.rag import RagAnswer, RetrievalHit
 from genai_platform.domain.models.security import GuardAction, GuardContext, GuardStage
 from genai_platform.domain.models.tenancy import Principal
@@ -258,7 +258,7 @@ class RagAnswerUseCase:
 
             max_out = min(cfg.max_output_tokens, profile.max_output_tokens)
             exact_scope = self._scope(principal, profile.model_version, f"{self.index_profile}.{prompt_key}")
-            material = canonical_json(
+            material = json.dumps(
                 {"q": question, "chunks": [h.chunk.chunk_id for h in hits], "max_out": max_out, "tier": model_tier}
             )
             if cacheable and self._exact is not None:
@@ -322,7 +322,9 @@ class RagAnswerUseCase:
             text, citations, invalid = extract_citations(result.text, packed.citation_map)
             if invalid:
                 self._metrics.increment("rag.invalid_citations", float(invalid))
-            grounded = invalid == 0 and len(citations) >= cfg.min_citations
+            grounded = (
+                result.finish_reason is FinishReason.STOP and invalid == 0 and len(citations) >= cfg.min_citations
+            )
             blocked = False
             if self._guardrails is not None:
                 out = await self._guardrails.check(

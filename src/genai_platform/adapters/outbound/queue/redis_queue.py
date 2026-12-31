@@ -14,6 +14,7 @@ from genai_platform.adapters.outbound._redis import RedisClient
 from genai_platform.domain.ports.clock import Clock, SystemClock
 from genai_platform.domain.ports.queue import DeadLetter, Job
 
+_ENQUEUE = (Path(__file__).parent / "scripts" / "enqueue.lua").read_text()
 _DEQUEUE = (Path(__file__).parent / "scripts" / "dequeue.lua").read_text()
 
 
@@ -31,21 +32,18 @@ class RedisQueue:
         tag = f"{{q:{name}}}"
         self._vis, self._jobs, self._idem = f"{tag}:vis", f"{tag}:jobs", f"{tag}:idem"
         self._idem_ttl = idempotency_ttl_seconds
+        self._enqueue = redis.register_script(_ENQUEUE)
         self._dequeue = redis.register_script(_DEQUEUE)
 
     def _now_ms(self) -> int:
         return int(self._clock.now().timestamp() * 1000)
 
     async def enqueue(self, job: Job) -> bool:
-        if job.idempotency_key:
-            ok = await self._r.set(f"{self._idem}:{job.idempotency_key}", job.job_id, nx=True, ex=self._idem_ttl)
-            if not ok:
-                return False
-        pipe = self._r.pipeline(transaction=True)
-        pipe.hset(self._jobs, job.job_id, job.model_dump_json())
-        pipe.zadd(self._vis, {job.job_id: self._now_ms()})
-        await pipe.execute()
-        return True
+        accepted = await self._enqueue(
+            keys=[self._jobs, self._vis, f"{self._idem}:{job.idempotency_key or ''}"],
+            args=[job.job_id, job.model_dump_json(), self._now_ms(), self._idem_ttl if job.idempotency_key else ""],
+        )
+        return bool(accepted)
 
     async def dequeue(self, *, visibility_timeout_seconds: float) -> Job | None:
         raw = await self._dequeue(

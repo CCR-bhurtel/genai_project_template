@@ -94,6 +94,7 @@ class AgentCheckpoint(BaseModel):
     step: int
     active_agent: str
     messages: tuple[Message, ...]
+    tool_counts: dict[str, int] = Field(default_factory=dict)
     tool_calls_made: int
     cost_usd: float
     usage: TokenUsage = TokenUsage()

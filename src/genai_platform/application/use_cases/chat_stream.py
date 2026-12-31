@@ -19,6 +19,7 @@ Guarantees:
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
@@ -30,7 +31,6 @@ from genai_platform.application.resilience.llm_gateway import LLMGateway, ModelP
 from genai_platform.application.security.guardrails import GuardrailService, PiiVault, StreamingOutputGuard
 from genai_platform.application.tenancy import TenantDirectory
 from genai_platform.domain.errors import ContextWindowExceeded, DomainError, GuardrailBlocked
-from genai_platform.domain.models.budgets import canonical_json
 from genai_platform.domain.models.leases import Reservation
 from genai_platform.domain.models.messages import (
     ChatRequest,
@@ -223,13 +223,13 @@ class ChatService:
             tenant_id=principal.tenant_id,
             acl_hash=principal.acl_hash,
             model_version=profile.model_version,
-            temperature_policy=temperature_policy(
-                request.temperature, cacheable_max=self._config.cacheable_temperature_max
-            ),
+            temperature_policy="nocache"
+            if self._memory_on(request)
+            else temperature_policy(request.temperature, cacheable_max=self._config.cacheable_temperature_max),
             index_version=",".join(prompt_refs) or "-",
         )
         max_out = min(request.max_output_tokens, profile.max_output_tokens)
-        material = canonical_json(
+        material = json.dumps(
             {"messages": [m.model_dump(mode="json") for m in request.messages], "max_output_tokens": max_out}
         )
 

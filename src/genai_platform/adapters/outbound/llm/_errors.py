@@ -14,7 +14,7 @@ def map_http_error(
     status: int, *, provider: str, headers: Mapping[str, str] | None = None, body: str = ""
 ) -> DomainError:
     retry_after = parse_retry_after((headers or {}).get("retry-after"))
-    msg = f"{provider} HTTP {status}: {body[:300]}"
+    msg = f"{provider} HTTP {status}"  # provider bodies can echo confidential inputs
     if status == 429:
         return ProviderRateLimited(msg, provider=provider, status_code=status, retry_after_seconds=retry_after)
     if status in RETRYABLE_STATUS:

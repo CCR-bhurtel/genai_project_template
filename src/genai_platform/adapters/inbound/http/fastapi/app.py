@@ -30,6 +30,7 @@ from genai_platform.adapters.inbound.http.fastapi.routes import (
     memory,
     privacy,
     rag,
+    workflows,
 )
 from genai_platform.bootstrap.container import Container
 from genai_platform.bootstrap.lifespan import DrainState, create_lifespan
@@ -193,7 +194,21 @@ def create_app(
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(e.DomainError, domain_error_handler)
     app.add_exception_handler(Exception, unhandled_error_handler)
-    for module in (health, chat, rag, agents, approvals, ingest, documents, feedback, memory, privacy, admin, evals):
+    for module in (
+        health,
+        chat,
+        rag,
+        agents,
+        approvals,
+        ingest,
+        documents,
+        feedback,
+        memory,
+        privacy,
+        admin,
+        evals,
+        workflows,
+    ):
         app.include_router(module.router)
 
     if h.metrics_endpoint:

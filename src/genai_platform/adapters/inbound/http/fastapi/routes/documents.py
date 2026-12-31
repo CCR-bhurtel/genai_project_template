@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import re
 import uuid
 from datetime import datetime
@@ -85,18 +87,21 @@ async def upload(
         content=content,
         filename=file.filename,
         content_type=file.content_type,
-        acl=frozenset(a.strip() for a in acl.split(",") if a.strip()),
+        acl=frozenset(a.strip() for a in acl.split(",") if a.strip()) or frozenset({f"user:{principal.user_id}"}),
         source=source or file.filename,
-        owner_id=principal.user_id,
+        owner_id=existing.owner_id if existing else principal.user_id,
     )
     if async_mode:
-        digest = hashlib.sha256(content).hexdigest()[:16]
+        payload = raw.model_dump(mode="json", exclude={"content"})
+        payload["acl"] = sorted(raw.acl)
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode() + content).hexdigest()[:16]
+        payload["content"] = base64.b64encode(content).decode("ascii")
         job = Job(
             job_id=uuid.uuid4().hex,
             kind="ingest.raw",
             tenant_id=principal.tenant_id,
             idempotency_key=f"ingest:{principal.tenant_id}:{doc_id}:{digest}",
-            payload={"raw": raw.model_dump(mode="json")},
+            payload={"raw": payload, "encoding": "base64"},
         )
         accepted = await container.ports.queue.enqueue(job)
         return JSONResponse(status_code=202, content={"document_id": doc_id, "job_id": job.job_id, "queued": accepted})

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
 from typing import Any
 
@@ -64,6 +66,12 @@ async def run(body: AgentBody, container: ContainerDep, principal: PrincipalDep)
     budget = _budget(container, body)
     run_id = uuid.uuid4().hex
     if body.async_mode:
+        if container.catalog.definitions and body.entry_agent not in container.catalog.definitions:
+            raise NotFound("unknown agent")
+        key = None
+        if body.idempotency_key:
+            scope = [principal.tenant_id, principal.user_id, body.idempotency_key]
+            key = "agent:" + hashlib.sha256(json.dumps(scope).encode()).hexdigest()
         payload = {
             "task": body.task,
             "entry_agent": body.entry_agent,
@@ -74,7 +82,7 @@ async def run(body: AgentBody, container: ContainerDep, principal: PrincipalDep)
             job_id=run_id,
             kind="agent.run",
             tenant_id=principal.tenant_id,
-            idempotency_key=body.idempotency_key,
+            idempotency_key=key,
             payload=payload,
         )
         accepted = await container.ports.queue.enqueue(job)

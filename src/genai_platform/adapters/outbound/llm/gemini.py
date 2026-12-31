@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from google.genai.types import ContentDict
 
 from genai_platform.adapters.outbound._text import approx_tokens
 from genai_platform.domain.errors import ProviderError
@@ -26,9 +29,9 @@ class GeminiLLM:
     def count_tokens(self, text: str) -> int:
         return approx_tokens(text) + 1  # TODO(live-adapter): client.aio.models.count_tokens
 
-    def _config(self, request: LLMRequest) -> tuple[list[dict[str, Any]], Any]:  # Any: SDK accepts a dict config
+    def _config(self, request: LLMRequest) -> tuple[list[ContentDict], Any]:  # Any: SDK accepts a dict config
         system = "\n\n".join(m.content for m in request.messages if m.role == "system")
-        contents = [
+        contents: list[ContentDict] = [
             {"role": "model" if m.role == "assistant" else "user", "parts": [{"text": m.content}]}
             for m in request.messages
             if m.role != "system"

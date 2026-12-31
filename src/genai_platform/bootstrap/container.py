@@ -280,6 +280,8 @@ async def build_container(
 
     Used by tests/evals to inject scripted LLMs or recording telemetry without editing YAML.
     """
+    if settings.is_production and any(t.provider == "fake" for t in settings.models.tiers.values()):
+        raise ConfigurationError("configure real providers for every production model tier before startup")
     errors = registry.validate(settings)
     if errors:
         raise ConfigurationError("; ".join(errors))
@@ -518,6 +520,7 @@ async def build_container(
     parsers = ParserRouter(_parsers(s), max_bytes=s.http.max_upload_bytes)
     ig = s.ingest
     ingest = IngestPipeline(
+        leases=ports.lease,
         embedder=ports.embeddings,
         vector=ports.vector,
         lexical=ports.lexical,
